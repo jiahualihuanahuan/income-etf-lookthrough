@@ -1,0 +1,186 @@
+# =============================================================================
+# etf-lookthrough — the ONE editable mapping/config file.
+#
+# Everything the app treats as a rule or a mapping lives here, so it can be
+# changed without touching code. Restart the container (or re-run the
+# importer) after editing.
+#
+# Paths are relative to DATA_DIR (default ./data locally, /data in Docker).
+# DATA_DIR is git-ignored: no spreadsheets, dumps or caches go into git.
+# =============================================================================
+
+[sources]
+# Cboe Canada screener export (CSV). Newest file matching this glob wins.
+cboe_list_glob = "cboe-screener/*.csv"
+# Normalized holdings snapshot written by scripts/build_snapshot.py.
+holdings_snapshot = "holdings.json"
+# Optional extra metadata (inception dates) from an earlier Cboe crawl.
+# Used only to fill blanks the screener CSV leaves; leave "" to disable.
+fund_overview_csv = "cboe-overview/fund_overview.csv"
+# Daily price histories (Yahoo adjusted close) cached by scripts/fetch_prices.py.
+prices_dir = "prices"
+# Bank of Canada risk-free series cache written by scripts/fetch_riskfree.py.
+riskfree_file = "riskfree.json"
+
+# -----------------------------------------------------------------------------
+# Cboe list columns. The loader tries each candidate in order and uses the
+# first column that exists in the CSV (case-insensitive).
+# -----------------------------------------------------------------------------
+[cboe_list.columns]
+ticker    = ["ticker", "symbol", "Ticker", "Symbol"]
+name      = ["fund_name", "label", "name", "Name"]
+issuer    = ["provider", "issuer", "Issuer", "Provider"]
+aum       = ["aum_usd", "usd_aum", "USD AUM", "aum"]
+aum_cad   = ["aum_cad", "CAD:aum", "cad_aum"]
+inception = ["inception_date", "creationDate_iso", "inception", "Inception Date"]
+
+# -----------------------------------------------------------------------------
+# The three lists on the main page (decided by Jenny 2026-11-30).
+# -----------------------------------------------------------------------------
+[rankings.aum]
+title = "Ranked by AUM"
+column = "aum"          # one of the [cboe_list.columns] keys
+descending = true
+
+[rankings.diversification]
+title = "Ranked by diversification"
+# effective_n = 1 / HHI of the final look-through security weights
+# (higher = more diversified). Weights are re-normalized over the disclosed
+# individual securities; cash, derivatives, Other/undisclosed and unresolved
+# sub-funds are excluded from the HHI and shown next to it instead.
+metric = "effective_n"
+descending = true
+# The list shows every fund with holdings. The UI offers an optional "hide
+# funds whose Other/undisclosed + unresolved gap is at least X" checkbox,
+# OFF by default; this is the X it uses.
+gap_filter = 0.10
+
+[rankings.performance]
+title = "Ranked by Sharpe ratio"
+metric = "sharpe"
+# Lookback: "inception" = each fund's full available price history.
+lookback = "inception"
+# Return frequency used for the Sharpe calculation: "daily", "weekly" or
+# "monthly". NOT DECIDED YET — while this is "" the Sharpe list shows a
+# "parameters not chosen" state instead of a ranking.
+return_frequency = ""
+# Risk-free rate: Bank of Canada Valet series, time-varying (each return
+# period uses the yield observed on/before that period's start).
+risk_free_series = "TB.CDN.90D.MID"   # Treasury bills, 3-month, daily, from 2001-01-02
+risk_free_source = "Bank of Canada Valet API (https://www.bankofcanada.ca/valet/)"
+# Price source: Yahoo Finance chart API adjusted close = total return with
+# distributions reinvested (unofficial, free, no key).
+price_source = "Yahoo Finance adjusted close (distributions reinvested)"
+# How the annual T-bill yield becomes a per-period rate:
+#   "simple"   = yield / periods-per-year
+#   "compound" = (1 + yield)^(1/periods-per-year) - 1
+# The two differ by well under 0.01 in Sharpe. Set to "simple" by the builder
+# — please confirm.
+risk_free_conversion = "simple"
+# Minimum number of return periods before a Sharpe is shown at all.
+min_periods = 12
+
+# -----------------------------------------------------------------------------
+# Look-through engine
+# -----------------------------------------------------------------------------
+[lookthrough]
+max_depth = 6
+# Gaps smaller than this (fraction of NAV) are treated as rounding, not "Other".
+rounding_tolerance = 0.005
+
+# Holding names/tickers matching these (case-insensitive regex) are cash or
+# cash-like. They are excluded from the diversification HHI.
+cash_patterns = [
+  "^cash\\b", "\\bcash$", "cash and", "cash &", "^(usd|cad|eur|gbp|jpy) cash", "^(usd|cad)$",
+  "margin", "collateral", "high interest deposit", "money market",
+  "treasury bill", "t-bill", "receivable", "payable", "other assets", "net other",
+]
+# Derivatives / overlays (written options, forwards, futures, swaps).
+derivative_patterns = [
+  "^options?$", "written option", "call option", "put option", "\\bcall\\b.*\\d{2}/\\d{2}", "forward",
+  "futures?\\b", "\\bswap\\b", "^usd/cad", "^cad/usd",
+]
+# Lines that are an issuer's own "everything else" bucket. They go to
+# Other / undisclosed, never to a security.
+other_patterns = ["^other$", "^others$", "^other (holdings|securities|investments|equities|assets)\\b",
+                  "^all others?$", "^remaining holdings"]
+# Asset-class column values that mean cash / derivative.
+cash_asset_classes = ["cash", "cash equivalents", "money market", "cash collateral and margins"]
+derivative_asset_classes = ["derivatives", "forwards", "futures", "options", "swaps"]
+
+# A leaf whose name matches one of these is a FUND we have no holdings for.
+# It is shown as "Unresolved sub-fund" (never estimated) and excluded from
+# the diversification HHI. Tickers in the Cboe list always count as funds.
+fund_name_patterns = ["\\betfs?\\b", "\\bishares\\b", "\\bspdr\\b", "\\bucits\\b",
+                      "\\bmutual fund\\b", "\\bfund\\b.*\\bseries\\b", "\\bpooled fund\\b"]
+
+# -----------------------------------------------------------------------------
+# Ticker normalization
+# -----------------------------------------------------------------------------
+[tickers]
+# Exchange codes that mean "listed in Canada" when they appear as a suffix
+# (e.g. "BNS CN EQUITY", "RY.TO", "LLHE CN").
+canadian_suffixes = ["CN", "CT", "TO", "TSX", "NE", "V", "CF"]
+# Exchange codes that mean "listed in the US".
+us_suffixes = ["US", "UN", "UW", "UQ", "UA", "UP", "UF"]
+
+# Holding ticker (after normalization) -> canonical ticker. Use this when an
+# issuer writes a fund or stock differently from everyone else.
+[tickers.aliases]
+# "BRK/B" = "BRK.B"
+
+# -----------------------------------------------------------------------------
+# Holding name -> ticker. Used when an issuer lists a holding by name only
+# (Brompton, TD, some fund-of-funds). Keys are matched after lower-casing and
+# collapsing whitespace. Only add entries you have verified.
+# -----------------------------------------------------------------------------
+[names]
+"brompton global infrastucture etf" = "BGIE"    # Brompton's own typo in BMAX holdings (verified vs Cboe list label)
+
+# -----------------------------------------------------------------------------
+# Importer (scripts/build_snapshot.py): how to read each issuer's holdings.csv
+# -----------------------------------------------------------------------------
+[importer]
+# Issuer folders whose holdings files are complete (every position), even
+# though the file has no "scope" column saying so. Verified: weights sum ~100%.
+complete_issuers = ["bmo", "ishares", "vanguard"]
+
+# iShares holdings files append the underlying fund's holdings after a second
+# header row; Vanguard marks them holdings_type = "look-through" (see
+# [importer.underlying_sections]). Such a block is kept as the UNDERLYING
+# fund's own holdings (e.g. VUN's file -> VTI's holdings) only when the parent
+# holds that single fund at >= this weight (unambiguous). Otherwise dropped.
+underlying_min_weight = 0.95
+
+# Holding-name patterns that are summary lines, not positions (dropped).
+skip_name_patterns = ["^total\\b", "^net assets", "^grand total"]
+
+# Units of the generic "weight" column per issuer folder. A "weight_pct"
+# column is always percent. Issuers not listed here with only a "weight"
+# column are skipped (and reported) rather than guessed.
+[importer.weight_units]
+bmo = "fraction"
+ishares = "percent"
+vanguard = "percent"
+
+# Global X lists the underlying fund at ~100% AND that fund's top holdings in
+# the same table. For the issuers listed here only: when a fund's security
+# weights sum above max_weight_sum and one sub-fund is >= wrapper_min_weight,
+# the extra security rows are dropped as the issuer's own look-through
+# (each case is printed by the importer). Not applied elsewhere because e.g.
+# Hamilton's 1.25x funds legitimately hold a ~100% sub-fund plus a 25% leg.
+[importer.wrapper]
+issuers = ["globalx", "Global X"]
+max_weight_sum = 1.2
+wrapper_min_weight = 0.9
+
+# Rows to drop because they are the issuer's OWN look-through of a sub-fund
+# (we do our own look-through, so keeping them would double count).
+# Format: folder = ["column", "regex"]
+[importer.skip_rows]
+hamilton = ["list_type", "^look-through"]
+
+# Rows that describe the underlying fund (handled per underlying_min_weight).
+# Format: folder = ["column", "regex"]
+[importer.underlying_sections]
+vanguard = ["holdings_type", "^look-through$"]

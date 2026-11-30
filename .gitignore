@@ -1,0 +1,11 @@
+# Data never goes into git: Cboe exports, holdings snapshots, price caches, spreadsheets, dumps.
+data/
+*.csv
+*.xlsx
+*.xls
+*.json.gz
+*.sqlite
+*.db
+.env
+__pycache__/
+*.pyc

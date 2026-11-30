@@ -1,0 +1,27 @@
+# etf-lookthrough
+#
+#   docker compose up -d --build
+#
+# Open http://<server>:8093 (change the published port with HOST_PORT=...).
+# ./data holds the Cboe list, holdings snapshot and price caches (see README "Data").
+# ./config/mappings.toml is mounted read-only so you can edit it without rebuilding;
+# restart the container after editing.
+
+services:
+  etf-lookthrough:
+    build: .
+    image: etf-lookthrough:latest
+    container_name: etf-lookthrough
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-8093}:8093"
+    environment:
+      TZ: ${TZ:-America/Toronto}
+    volumes:
+      - ./data:/data
+      - ./config:/app/config:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

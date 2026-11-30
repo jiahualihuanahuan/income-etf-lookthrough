@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ETF Look-through</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <h1>ETF Look-through</h1>
+      <p class="sub" id="dataline">Loading…</p>
+    </div>
+    <div class="search">
+      <input id="q" type="search" placeholder="Filter by ticker or name — or type any ticker and press Enter" autocomplete="off">
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs" role="tablist">
+    <button role="tab" data-list="aum" class="active">AUM</button>
+    <button role="tab" data-list="diversification">Diversification</button>
+    <button role="tab" data-list="performance">Sharpe</button>
+  </nav>
+
+  <main class="lists" id="lists">
+    <section class="list active" data-list="aum"></section>
+    <section class="list" data-list="diversification"></section>
+    <section class="list" data-list="performance"></section>
+  </main>
+
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <div class="drawer-inner">
+      <button class="close" id="close" aria-label="Close">×</button>
+      <div id="detail"></div>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+
+  <footer class="foot">
+    信息整理，不是买卖建议 · Information only, not investment advice.
+    Holdings: issuer disclosures (dates shown per fund). Prices: Yahoo Finance adjusted close. Risk-free: Bank of Canada.
+  </footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>
