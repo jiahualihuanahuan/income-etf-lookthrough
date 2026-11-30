@@ -223,6 +223,70 @@ vanguard = ["holdings_type", "^look-through$"]
 server_file = "favourites.json"      # in DATA_DIR: {"tickers": ["TICKER", ...], "updated": ...}
 max_items = 200
 
+# -----------------------------------------------------------------------------
+# Share-class grouping (main-page lists + ETF picker)
+# -----------------------------------------------------------------------------
+# Several listed tickers can be unit classes of ONE fund (ZWB and ZWB.T, HHL and
+# HHL.B, CUDC and CUDC.F, a USD class .U, …). The lists and the search picker
+# show ONE expandable row per fund; the other classes nest under it.
+#
+# Every grouping rule lives here, not in code. [refresh] share_class_fallback
+# (kept true) is a different switch: it only copies holdings onto a class whose
+# own fetch failed. It does not control the UI.
+#
+# Display rules decided by Jenny 2026-11-30. If a needed key were missing, the
+# app would stop with ShareClassConfigError rather than invent a default.
+# -----------------------------------------------------------------------------
+[share_classes]
+enabled = true
+# Tickers matching "<root>.<one of these>" are classes of <root>. Same letters as
+# [refresh] share_class_suffixes; listed here so the UI does not read [refresh].
+suffixes = ["A", "B", "F", "T", "U"]
+
+# How to pick the visible / main ticker when a family of 2+ listed classes has
+# no unsuffixed root ticker (e.g. only FOO.U and FOO.F). Not needed when the
+# plain root is listed, when the family has only one listed class, or when the
+# family is named in [share_classes.main].
+# Other implemented values: "longest_history", "suffix_order" (needs
+# main_suffix_order, e.g. ["F", "B", "U", "T", "A"]), "explicit_only".
+main_ticker_rule = "largest_aum"   # decided by Jenny 2026-11-30
+
+# What the grouped (parent) row shows.
+# group_aum: "sum" = add every listed class (AUM is reported per class, not
+# duplicated at fund level: ZWB is $3.05B, ZWB.T is $6.7M). "main" = the main
+# ticker's own AUM.
+# group_sharpe / group_diversification (effective N + the look-through fields):
+#   "main"            — the main ticker's own value
+#   "largest_aum"     — the class with the largest AUM
+#   "longest_history" — the class with the earliest inception (usually the longest Sharpe window)
+#   "best"            — the best value among the classes (highest Sharpe / highest effective N)
+group_aum = "sum"                      # decided by Jenny 2026-11-30
+group_sharpe = "main"                  # decided by Jenny 2026-11-30
+group_diversification = "main"         # decided by Jenny 2026-11-30
+
+# Tickers that look like a class (e.g. USCC.U) but should stay in their own
+# family, not under the stripped root. Use when the root is a different fund or
+# there is no corresponding unsuffixed listing.
+standalone = ["USCC.U"]                # decided by Jenny 2026-11-30: no Canadian USCC exists
+
+# Explicit class ticker -> family key. Wins over the suffix rule. Hedged/unhedged
+# twins that do not share a ticker root (decided by Jenny 2026-11-30). .T target
+# cash-flow units of a remapped twin go to the same family (ZWH.T / ZWP.T already
+# suffix-strip to ZWH / ZWP and need no override).
+[share_classes.overrides]
+"ZPH"   = "ZPW"    # BMO US Put Write, CAD Hedged vs CAD (same fund_name in the Cboe list)
+"ZWS"   = "ZWH"    # BMO US High Dividend Covered Call, Hedged-to-CAD vs unhedged
+"ZWS.T" = "ZWH"
+"ZWE"   = "ZWP"    # BMO Europe High Dividend Covered Call, Hedged-to-CAD vs unhedged
+"ZWE.T" = "ZWP"
+"JEPH"  = "JEPI"   # JPMorgan US Equity Premium Income Active, Hedged vs unhedged
+"JPQH"  = "JEPQ"   # JPMorgan Nasdaq Equity Premium Income Active, Hedged vs unhedged
+
+# Per-family override of the main ticker. Wins over the plain-base rule and
+# over main_ticker_rule. "FAMILY KEY" = "TICKER".
+[share_classes.main]
+# "UYLD" = "UYLD.B"   # example: UYLD.B is the larger class
+
 # =============================================================================
 # Weekly refresh job (refresh/pipeline.py, run by the "refresh-scheduler"
 # service in docker-compose.yml; first build: docker compose run --rm refresh)
@@ -255,6 +319,8 @@ block_after = 2
 # A unit class (ZWP.T, CUDC.F, HHL.B, ...) whose own holdings fetch fails uses its base
 # fund's published portfolio (issuers publish holdings per fund, not per class). The
 # copy is labelled "same portfolio as <base>" in the fund's sources. false = off.
+# This is the holdings-refresh switch only. How classes are grouped on the main page is
+# [share_classes] above, not this flag. Kept true (Jenny, 2026-11-30).
 share_class_fallback = true
 share_class_suffixes = ["A", "B", "F", "T", "U"]
 holdings_cache_dir = "holdings-cache"   # DATA_DIR/holdings-cache/<TICKER>.json = last good data per fund

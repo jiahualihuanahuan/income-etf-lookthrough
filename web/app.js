@@ -90,13 +90,70 @@ function holdingsBadge(r) {
   return "";
 }
 
+// Share-class grouping: the API returns one row per fund, with the other unit classes
+// in row.classes (main first). The picker and the three lists all use these helpers.
+const expanded = new Set();
+
+function familyMatches(r) {
+  if (matches(r)) return true;
+  return (r.classes || []).some(matches);
+}
+
+function isOpen(r) {
+  if (expanded.has(r.ticker) || (r.familyKey && expanded.has(r.familyKey))) return true;
+  // A search that hits a nested class but not the parent auto-expands the group.
+  if (filter && !matches(r) && (r.classes || []).some(matches)) return true;
+  return false;
+}
+
+function classCount(r) {
+  return (r.classes && r.classes.length) || 0;
+}
+
+function listingCount(rows) {
+  return rows.reduce((n, r) => n + (classCount(r) || 1), 0);
+}
+
+function twistBtn(r) {
+  const n = classCount(r);
+  if (!n) return "";
+  const on = isOpen(r);
+  return `<button type="button" class="twist" data-twist="${esc(r.ticker)}" aria-expanded="${on}" title="${n} listed share classes">${on ? "▼" : "▶"}</button>`;
+}
+
+function fundCell(r, { child = false, extra = "" } = {}) {
+  const n = classCount(r);
+  const twist = child ? `<span class="twist-sp"></span>` : twistBtn(r);
+  const grp = !child && n ? `<span class="badge" title="${n} listed share classes of this fund">${n} classes</span>` : "";
+  const klass = child ? `<span class="badge" title="Share class of ${esc((r.familyKey || "") )}">class</span>` : "";
+  return `${twist}${starBtn(r.ticker)}<span class="tk">${esc(r.ticker)}</span>${grp}${klass}${extra}${holdingsBadge(r)}<span class="nm">${esc(r.name)}</span>`;
+}
+
+function groupBody(rows, parentRowHtml, childRowHtml) {
+  // parentRowHtml(r) / childRowHtml(c, parent) return a full <tr>…</tr>.
+  return rows.map((r) => {
+    const open = classCount(r) && isOpen(r);
+    const kids = open ? r.classes.map((c) => childRowHtml(c, r)).join("") : "";
+    return parentRowHtml(r) + kids;
+  }).join("");
+}
+
+function countHint(rows) {
+  const funds = rows.length, listings = listingCount(rows);
+  return funds === listings ? `${funds} funds` : `${funds} funds · ${listings} listings`;
+}
+
 function renderAum(sec, L) {
-  const rows = L.rows.filter(matches);
-  sec.innerHTML = `<h2>${esc(L.title)}</h2><p class="hint">Cboe Canada screener, AUM in USD. ${rows.length} funds.</p>
+  if (L.state && L.state !== "ok" && L.state !== "empty") return renderPending(sec, L);
+  const rows = (L.rows || []).filter(familyMatches);
+  const aumNote = (r) => (r.groupInfo && String(r.groupInfo.aum).startsWith("sum")) ? "sum of classes" : "";
+  sec.innerHTML = `<h2>${esc(L.title)}</h2><p class="hint">Cboe Canada screener, AUM in USD. ${countHint(rows)}. Share classes of the same fund are grouped; expand a row to see each class.</p>
   <div class="scroll"><table><thead><tr><th class="num">#</th><th>Fund</th><th class="num">AUM (USD)</th></tr></thead><tbody>
-  ${rows.map((r) => `<tr class="row" data-t="${esc(r.ticker)}"><td class="num muted">${L.rows.indexOf(r) + 1}</td>
-    <td>${starBtn(r.ticker)}<span class="tk">${esc(r.ticker)}</span>${holdingsBadge(r)}<span class="nm">${esc(r.name)}</span></td>
-    <td class="num">${money(r.aum)}</td></tr>`).join("")}
+  ${groupBody(rows,
+    (r) => `<tr class="row" data-t="${esc(r.ticker)}"><td class="num muted">${L.rows.indexOf(r) + 1}</td>
+      <td>${fundCell(r)}</td><td class="num" title="${esc(aumNote(r))}">${money(r.aum)}</td></tr>`,
+    (c) => `<tr class="row class-row" data-t="${esc(c.ticker)}"><td></td>
+      <td>${fundCell(c, { child: true })}</td><td class="num">${money(c.aum)}</td></tr>`)}
   </tbody></table></div>`;
 }
 
@@ -104,56 +161,70 @@ let hideGaps = false;
 function renderDiv(sec, L) {
   if (L.state !== "ok") return renderPending(sec, L);
   const gf = L.gapFilter ?? 0.1;
-  const rows = L.rows.filter(matches).filter((r) => !hideGaps || (r.other || 0) + (r.unresolved || 0) < gf);
-  const un = (L.unranked || []).filter(matches);
+  const rows = L.rows.filter(familyMatches).filter((r) => !hideGaps || (r.other || 0) + (r.unresolved || 0) < gf);
+  const un = (L.unranked || []).filter(familyMatches);
+  const divCells = (r) => {
+    const gap = (r.other || 0) + (r.unresolved || 0);
+    const ns = (r.nonStockShare || 0) + (r.unclassifiedShare || 0);
+    const en = r.effectiveN != null ? `<b>${r.effectiveN.toFixed(1)}</b>` : "–";
+    return `<td class="num">${en}</td><td class="num">${r.stockCount ?? "–"}</td>
+    <td class="num ${gap > 0.1 ? "" : "muted"}" style="${gap > 0.1 ? "color:var(--unres)" : ""}">${r.hasHoldings ? pct(gap) : "–"}</td>
+    <td class="num ${ns > 0.1 ? "" : "muted"}" title="non-stock ${pct(r.nonStockShare || 0)} · unclassified ${pct(r.unclassifiedShare || 0)}">${r.hasHoldings ? pct(ns) : "–"}</td>`;
+  };
   sec.innerHTML = `<h2>${esc(L.title)}</h2>
   <p class="hint">Effective number of stocks = 1 / HHI of the final look-through <b>stock</b> weights, re-normalized over disclosed stocks (higher = more diversified).
   “Gap” = Other/undisclosed + unresolved sub-funds. “Non-stock” = bonds, preferreds and other non-equity securities, plus unclassified ones — all excluded from the HHI.
-  A big gap or a “partial” badge means the number is not comparable.<br>
-  <label><input type="checkbox" id="hidegaps" ${hideGaps ? "checked" : ""}> Hide funds with gap ≥ ${pct(gf, 0)}</label> · ${rows.length} shown</p>
+  A big gap or a “partial” badge means the number is not comparable. Share classes of the same fund are grouped.<br>
+  <label><input type="checkbox" id="hidegaps" ${hideGaps ? "checked" : ""}> Hide funds with gap ≥ ${pct(gf, 0)}</label> · ${countHint(rows)} shown</p>
   <div class="scroll"><table><thead><tr><th class="num">#</th><th>Fund</th><th class="num">Eff. N</th><th class="num">Stocks</th><th class="num">Gap</th><th class="num">Non-stock</th></tr></thead><tbody>
-  ${rows.map((r) => {
-    const gap = (r.other || 0) + (r.unresolved || 0);
-    const ns = (r.nonStockShare || 0) + (r.unclassifiedShare || 0);
-    return `<tr class="row" data-t="${esc(r.ticker)}"><td class="num muted">${L.rows.indexOf(r) + 1}</td>
-    <td>${starBtn(r.ticker)}<span class="tk">${esc(r.ticker)}</span>${holdingsBadge(r)}<span class="nm">${esc(r.name)}</span></td>
-    <td class="num"><b>${r.effectiveN.toFixed(1)}</b></td><td class="num">${r.stockCount}</td>
-    <td class="num ${gap > 0.1 ? "" : "muted"}" style="${gap > 0.1 ? "color:var(--unres)" : ""}">${pct(gap)}</td>
-    <td class="num ${ns > 0.1 ? "" : "muted"}" title="non-stock ${pct(r.nonStockShare || 0)} · unclassified ${pct(r.unclassifiedShare || 0)}">${pct(ns)}</td></tr>`;
-  }).join("")}
+  ${groupBody(rows,
+    (r) => `<tr class="row" data-t="${esc(r.ticker)}"><td class="num muted">${L.rows.indexOf(r) + 1}</td>
+    <td>${fundCell(r)}</td>${divCells(r)}</tr>`,
+    (c) => `<tr class="row class-row" data-t="${esc(c.ticker)}"><td></td>
+    <td>${fundCell(c, { child: true })}</td>${divCells(c)}</tr>`)}
   </tbody></table>
-  ${un.length ? `<p class="sub-h">Not ranked (${un.length})</p><table><tbody>${un.map((r) =>
-    `<tr class="row" data-t="${esc(r.ticker)}"><td>${starBtn(r.ticker)}<span class="tk">${esc(r.ticker)}</span><span class="nm">${esc(r.name)}</span></td><td class="muted">${esc(r.unrankedReason)}</td></tr>`).join("")}</tbody></table>` : ""}
+  ${un.length ? `<p class="sub-h">Not ranked (${countHint(un)})</p><table><tbody>${groupBody(un,
+    (r) => `<tr class="row" data-t="${esc(r.ticker)}"><td>${fundCell(r)}</td><td class="muted">${esc(r.unrankedReason)}</td></tr>`,
+    (c) => `<tr class="row class-row" data-t="${esc(c.ticker)}"><td>${fundCell(c, { child: true })}</td><td class="muted">${c.hasHoldings ? "see parent, or open the class" : "no holdings data"}</td></tr>`)}</tbody></table>` : ""}
   </div>`;
 }
 
 function renderPerf(sec, L) {
   if (L.state !== "ok") return renderPending(sec, L);
-  const rows = L.rows.filter(matches);
-  const un = (L.unranked || []).filter(matches);
+  const rows = L.rows.filter(familyMatches);
+  const un = (L.unranked || []).filter(familyMatches);
   const p = L.params || {};
+  const perfCells = (r) => {
+    const s = r.sharpe || {};
+    if (s.sharpe == null) return `<td class="num">–</td><td class="num">${esc(r.inception || r.firstPrice || "–")}</td><td class="num">–</td>`;
+    return `<td class="num"><b>${s.sharpe.toFixed(2)}</b></td>
+    <td class="num" title="Price window ${esc(s.start)} → ${esc(s.end)}${s.note ? " — " + esc(s.note) : ""}">${esc(r.inception || r.firstPrice || "–")}</td>
+    <td class="num">${s.years.toFixed(1)}${s.note ? " *" : ""}</td>`;
+  };
+  const shortBadge = (r) => ((r.sharpe || {}).years != null && r.sharpe.years < 3) ? '<span class="badge warn" title="Less than 3 years of history">short</span>' : "";
   sec.innerHTML = `<h2>${esc(L.title)}</h2>
   <p class="hint">Since inception, ${esc(p.return_frequency)} total returns (${esc(p.price_source)}), minus the 3-month T-bill
-  (${esc(p.risk_free_series)}, ${esc(p.risk_free_source)}). Short histories are not comparable — check the years column.</p>
+  (${esc(p.risk_free_series)}, ${esc(p.risk_free_source)}). Short histories are not comparable — check the years column.
+  Share classes of the same fund are grouped; a class can have a very different Sharpe (hedged vs unhedged, or a short-history .T class).</p>
   <div class="scroll"><table><thead><tr><th class="num">#</th><th>Fund</th><th class="num">Sharpe</th><th class="num">Inception</th><th class="num">Years</th></tr></thead><tbody>
-  ${rows.map((r) => {
-    const s = r.sharpe;
-    const short = s.years < 3;
-    return `<tr class="row" data-t="${esc(r.ticker)}"><td class="num muted">${L.rows.indexOf(r) + 1}</td>
-    <td>${starBtn(r.ticker)}<span class="tk">${esc(r.ticker)}</span>${short ? '<span class="badge warn" title="Less than 3 years of history">short</span>' : ""}<span class="nm">${esc(r.name)}</span></td>
-    <td class="num"><b>${s.sharpe.toFixed(2)}</b></td>
-    <td class="num" title="Price window ${esc(s.start)} → ${esc(s.end)}${s.note ? " — " + esc(s.note) : ""}">${esc(r.inception || r.firstPrice || "–")}</td>
-    <td class="num">${s.years.toFixed(1)}${s.note ? " *" : ""}</td></tr>`;
-  }).join("")}
+  ${groupBody(rows,
+    (r) => `<tr class="row" data-t="${esc(r.ticker)}"><td class="num muted">${L.rows.indexOf(r) + 1}</td>
+    <td>${fundCell(r, { extra: shortBadge(r) })}</td>${perfCells(r)}</tr>`,
+    (c) => `<tr class="row class-row" data-t="${esc(c.ticker)}"><td></td>
+    <td>${fundCell(c, { child: true, extra: shortBadge(c) })}</td>${perfCells(c)}</tr>`)}
   </tbody></table>
-  ${un.length ? `<p class="sub-h">Not ranked (${un.length})</p><table><tbody>${un.map((r) =>
-    `<tr class="row" data-t="${esc(r.ticker)}"><td>${starBtn(r.ticker)}<span class="tk">${esc(r.ticker)}</span><span class="nm">${esc(r.name)}</span></td><td class="muted">${esc(r.sharpe.error)}</td></tr>`).join("")}</tbody></table>` : ""}
+  ${un.length ? `<p class="sub-h">Not ranked (${countHint(un)})</p><table><tbody>${groupBody(un,
+    (r) => `<tr class="row" data-t="${esc(r.ticker)}"><td>${fundCell(r)}</td><td class="muted">${esc((r.sharpe || {}).error || "")}</td></tr>`,
+    (c) => `<tr class="row class-row" data-t="${esc(c.ticker)}"><td>${fundCell(c, { child: true })}</td><td class="muted">${esc((c.sharpe || {}).error || "")}</td></tr>`)}</tbody></table>` : ""}
   </div>`;
 }
 
 function renderPending(sec, L) {
   const p = L.params ? `<pre class="muted" style="white-space:pre-wrap;font-size:12px">${esc(JSON.stringify(L.params, null, 2))}</pre>` : "";
-  sec.innerHTML = `<h2>${esc(L.title)}</h2><div class="pending"><b>Not ranked yet.</b><br>${esc(L.reason)}<br>
+  const head = L.state === "config_error"
+    ? "Share-class grouping needs a decision in config/mappings.toml."
+    : "Not ranked yet.";
+  sec.innerHTML = `<h2>${esc(L.title)}</h2><div class="pending"><b>${head}</b><br>${esc(L.reason)}<br>
   <span class="muted">Set it in config/mappings.toml and restart.</span>${p}</div>`;
 }
 
@@ -162,6 +233,49 @@ function renderLists() {
   renderAum($('.list[data-list="aum"]'), LISTS.aum);
   renderDiv($('.list[data-list="diversification"]'), LISTS.diversification);
   renderPerf($('.list[data-list="performance"]'), LISTS.performance);
+  renderPicker();
+}
+
+function indexTickers(lists) {
+  BY_TICKER = {};
+  const fams = new Map();
+  for (const L of [lists.aum, lists.diversification, lists.performance]) {
+    for (const r of [...(L.rows || []), ...(L.unranked || [])]) {
+      if (r.classes && r.classes.length) r.classes.forEach((c) => { BY_TICKER[c.ticker] = c; });
+      else BY_TICKER[r.ticker] = r;
+      const k = r.familyKey || r.ticker;
+      if (!fams.has(k)) fams.set(k, r);
+    }
+  }
+  return [...fams.values()];
+}
+
+let FAMILIES = [];
+
+function renderPicker() {
+  const el = $("#picker");
+  if (!el) return;
+  if (!filter) { el.hidden = true; el.innerHTML = ""; return; }
+  const hits = FAMILIES.filter(familyMatches).slice(0, 30);
+  if (!hits.length) {
+    el.hidden = false;
+    el.innerHTML = `<div class="empty">No fund or share class matches “${esc(filter)}”.</div>`;
+    return;
+  }
+  const item = (r, child) => {
+    const n = classCount(r);
+    const meta = child ? "class" : (n ? `${n} classes` : "");
+    return `<button type="button" class="pick${child ? " child" : ""}" role="option" data-t="${esc(r.ticker)}">
+      <span class="pk-tk">${esc(r.ticker)}</span><span class="pk-nm">${esc(r.name || "")}</span>
+      ${meta ? `<span class="pk-meta">${esc(meta)}</span>` : ""}</button>`;
+  };
+  el.hidden = false;
+  el.innerHTML = hits.map((r) => {
+    const kids = (isOpen(r) || filter) && classCount(r)
+      ? r.classes.filter((c) => !filter || matches(c) || matches(r)).map((c) => item(c, true)).join("")
+      : "";
+    return item(r, false) + kids;
+  }).join("");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -293,10 +407,7 @@ async function boot() {
   if (status.data && !status.data.ready) return renderNotBuilt(status);
   const lists = await fetch("/api/lists").then((r) => r.json());
   LISTS = lists;
-  BY_TICKER = {};
-  for (const L of [lists.aum, lists.diversification, lists.performance]) {
-    for (const r of [...(L.rows || []), ...(L.unranked || [])]) BY_TICKER[r.ticker] = BY_TICKER[r.ticker] || r;
-  }
+  FAMILIES = indexTickers(lists);
   try { FAVS = await FavStore.load(); } catch { FAVS = []; }
   renderFavs();
   const cl = status.cboeList || {};
@@ -314,6 +425,16 @@ document.addEventListener("change", (e) => {
 document.addEventListener("click", (e) => {
   const st = e.target.closest("button.star");
   if (st) { e.stopPropagation(); toggleStar(st.dataset.star); return; }
+  const tw = e.target.closest("button.twist");
+  if (tw) {
+    e.stopPropagation();
+    const t = tw.dataset.twist;
+    if (expanded.has(t)) expanded.delete(t); else expanded.add(t);
+    renderLists();
+    return;
+  }
+  const pick = e.target.closest("button.pick");
+  if (pick) { openFund(pick.dataset.t); $("#picker").hidden = true; return; }
   const tr = e.target.closest("tr.row");
   if (tr) openFund(tr.dataset.t);
   const tab = e.target.closest(".tabs button");
@@ -321,6 +442,8 @@ document.addEventListener("click", (e) => {
     document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b === tab));
     document.querySelectorAll(".list").forEach((s) => s.classList.toggle("active", s.dataset.list === tab.dataset.list));
   }
+  // Clicking outside the search box closes the picker (the input itself must not close it).
+  if ($("#picker") && !e.target.closest(".search")) $("#picker").hidden = true;
 });
 $("#close").onclick = () => closeFund();
 $("#scrim").onclick = () => closeFund();

@@ -22,6 +22,19 @@ is involved. In the browser, all storage goes through one small `FavStore` objec
 `unstar`) in `web/app.js`. On the server it is `app/favourites.py`, which writes atomically under a
 lock, so two people starring at the same moment both win.
 
+Share classes of the same fund (`.T` target cash-flow units, `.B` / `.F` hedged or unhedged,
+`.U` USD, …) are grouped: each of the three lists, and the search picker, show **one expandable
+row per fund**, with the other classes nested under it. The grouping rules live in
+`[share_classes]` in `config/mappings.toml` (suffix list, explicit class→fund overrides, and
+which ticker / which numbers the parent row shows). Current choices (Jenny, 2026-11-30): the
+parent row **sums AUM** across listed classes and shows the **main class's** Sharpe and
+diversification (effective N); the main ticker is the unsuffixed base when it is listed,
+otherwise the class with the **largest AUM**. Hedged/unhedged twins that do not share a
+ticker root (e.g. `ZPH` under `ZPW`, `ZWS` under `ZWH`) are listed in
+`[share_classes.overrides]`. `USCC.U` is standalone (no Canadian `USCC`). Favourites stay
+per ticker. `[refresh] share_class_fallback` (kept `true`) is separate: it only copies
+holdings onto a class whose own fetch failed.
+
 Every ranking rule lives in `config/mappings.toml`. If a parameter is blank, that list shows a
 "not chosen yet" state and no ranking. Current choices: daily returns, compound T-bill conversion
 ((1 + yield)^(1/252) − 1), and stocks only for diversification.
@@ -217,6 +230,7 @@ This one file holds all of the following:
 - data paths;
 - the Cboe CSV column names;
 - the three ranking definitions and Sharpe parameters;
+- share-class grouping for the main lists and the ETF picker (`[share_classes]`);
 - cash, derivative, other and fund name patterns;
 - exchange suffixes;
 - ticker aliases;

@@ -9,7 +9,17 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-size: 14px; }
   padding: 14px 20px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
 h1 { margin: 0; font-size: 20px; }
 .sub { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+.search { position: relative; }
 .search input { width: min(520px, 90vw); padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
+.picker { position: absolute; right: 0; top: calc(100% + 4px); width: min(520px, 90vw); max-height: min(420px, 60vh); overflow: auto;
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(15,20,30,.12); z-index: 8; }
+.picker button.pick { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 7px 12px; cursor: pointer; font: inherit; }
+.picker button.pick:hover, .picker button.pick.active { background: #f0f4ff; }
+.picker button.pick.child { padding-left: 28px; }
+.picker .pk-tk { font-weight: 700; margin-right: 6px; }
+.picker .pk-nm { color: var(--muted); font-size: 12px; }
+.picker .pk-meta { color: var(--muted); font-size: 11px; float: right; }
+.picker .empty { padding: 10px 12px; color: var(--muted); font-size: 13px; }
 
 .tabs { display: none; gap: 6px; padding: 10px 16px 0; }
 .tabs button { border: 1px solid var(--line); background: var(--card); padding: 8px 14px; border-radius: 8px 8px 0 0; cursor: pointer; font-weight: 600; }
@@ -89,3 +99,12 @@ a { color: var(--accent); }
 .setup h2 { margin-top: 0; }
 .setup pre { background: #111; color: #eee; padding: .7rem 1rem; border-radius: 6px; overflow-x: auto; }
 .setup .running { color: var(--accent, #0a6); font-weight: 600; }
+
+/* Share-class grouping: one row per fund, other classes nested and expandable */
+.twist { border: 0; background: none; cursor: pointer; width: 1.4em; padding: 0; color: var(--muted); font-size: 11px; line-height: 1; vertical-align: 1px; }
+.twist:hover { color: var(--accent); }
+.twist-sp { display: inline-block; width: 1.4em; }
+tr.row.class-row .tk { font-weight: 600; }
+tr.row.class-row { background: #fafbfc; }
+tr.row.class-row:hover { background: #f0f4ff; }
+tr.row.class-row .nm { max-width: 220px; }

@@ -13,7 +13,8 @@
       <p class="sub" id="dataline">Loading…</p>
     </div>
     <div class="search">
-      <input id="q" type="search" placeholder="Filter by ticker or name — or type any ticker and press Enter" autocomplete="off">
+      <input id="q" type="search" placeholder="Filter by fund or ticker — share classes nest under the main ticker. Enter opens a ticker." autocomplete="off" aria-autocomplete="list" aria-controls="picker">
+      <div id="picker" class="picker" hidden role="listbox"></div>
     </div>
   </header>
 

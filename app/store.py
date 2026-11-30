@@ -17,6 +17,7 @@ from pathlib import Path
 from .config import data_dir, data_path, load_config
 from .lookthrough import compose
 from .normalize import split_ticker
+from .share_classes import ShareClassConfigError, enabled as share_classes_enabled, group_rows
 from .sharpe import load_riskfree, sharpe
 
 
@@ -169,13 +170,34 @@ class Store:
         rk = self.cfg["rankings"]
         rows = list(self.summaries.values())
         out = {}
+        grouping_error = None
+        if share_classes_enabled(self.cfg):
+            # One row per fund; other unit classes nest under it. Raises when a needed
+            # [share_classes] rule is unset — we surface that instead of inventing a default.
+            try:
+                rows = group_rows(rows, self.cfg)
+            except ShareClassConfigError as e:
+                grouping_error = str(e)
+                print(f"share-class grouping: {grouping_error}", flush=True)
+
+        def payload(title, **extra):
+            if grouping_error:
+                return {"title": title, "state": "config_error", "reason": grouping_error, **extra}
+            return None
 
         col = rk["aum"]["column"]
-        aum_rows = sorted([r for r in rows if r.get(col) is not None], key=lambda r: -r[col])
-        out["aum"] = {"title": rk["aum"]["title"], "state": "ok" if aum_rows else "empty", "column": col, "rows": aum_rows}
+        blocked = payload(rk["aum"]["title"], column=col)
+        if blocked:
+            out["aum"] = blocked
+        else:
+            aum_rows = sorted([r for r in rows if r.get(col) is not None], key=lambda r: -r[col])
+            out["aum"] = {"title": rk["aum"]["title"], "state": "ok" if aum_rows else "empty", "column": col, "rows": aum_rows}
 
         dv = rk["diversification"]
-        if dv.get("metric") != "effective_n":
+        blocked = payload(dv["title"], gapFilter=dv.get("gap_filter"))
+        if blocked:
+            out["diversification"] = blocked
+        elif dv.get("metric") != "effective_n":
             out["diversification"] = {"title": dv["title"], "state": "pending", "reason": "Diversification metric not chosen yet."}
         else:
             ranked = sorted([r for r in rows if r.get("effectiveN")], key=lambda r: -r["effectiveN"])
@@ -183,7 +205,7 @@ class Store:
             for r in rows:
                 if r.get("effectiveN"):
                     continue
-                if not r["hasHoldings"]:
+                if not r.get("hasHoldings"):
                     why = "no holdings data"
                 elif r.get("unclassifiedShare", 0) > 0.005:
                     why = "no stocks identified (some securities have no asset class)"
@@ -196,16 +218,21 @@ class Store:
                                       "gapFilter": dv.get("gap_filter")}
 
         pf = rk["performance"]
-        missing = [k for k in ("lookback", "return_frequency", "risk_free_series") if not pf.get(k)]
-        if pf.get("metric") != "sharpe" or missing:
-            out["performance"] = {"title": pf["title"], "state": "pending",
-                                  "reason": "Sharpe parameters not chosen yet: " + ", ".join(missing or ["metric"])}
+        params = {k: pf.get(k) for k in ("lookback", "return_frequency", "risk_free_series",
+                                          "risk_free_source", "price_source", "risk_free_conversion")}
+        blocked = payload(pf["title"], params=params)
+        if blocked:
+            out["performance"] = blocked
         else:
-            ranked = sorted([r for r in rows if "sharpe" in r["sharpe"]], key=lambda r: -r["sharpe"]["sharpe"])
-            no = [r for r in rows if "sharpe" not in r["sharpe"]]
-            out["performance"] = {"title": pf["title"], "state": "ok", "rows": ranked, "unranked": no}
-        out["performance"]["params"] = {k: pf.get(k) for k in ("lookback", "return_frequency", "risk_free_series",
-                                                              "risk_free_source", "price_source", "risk_free_conversion")}
+            missing = [k for k in ("lookback", "return_frequency", "risk_free_series") if not pf.get(k)]
+            if pf.get("metric") != "sharpe" or missing:
+                out["performance"] = {"title": pf["title"], "state": "pending",
+                                      "reason": "Sharpe parameters not chosen yet: " + ", ".join(missing or ["metric"]),
+                                      "params": params}
+            else:
+                ranked = sorted([r for r in rows if "sharpe" in (r.get("sharpe") or {})], key=lambda r: -r["sharpe"]["sharpe"])
+                no = [r for r in rows if "sharpe" not in (r.get("sharpe") or {})]
+                out["performance"] = {"title": pf["title"], "state": "ok", "rows": ranked, "unranked": no, "params": params}
         return out
 
     def fund(self, ticker: str) -> dict | None:
