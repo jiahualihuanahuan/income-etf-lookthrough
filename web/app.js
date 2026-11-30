@@ -1,5 +1,7 @@
 // ETF Look-through UI. Plain JS, no build step.
 // Data: GET /api/lists (three ranked lists), GET /api/fund/<T> (one look-through), GET /api/status.
+// Theme: html[data-theme] is set by a boot script in index.html (default dark, Northyard).
+// The toggle below persists income-etf-lookthrough-theme in localStorage.
 "use strict";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -31,6 +33,28 @@ const ServerFavStore = {
 };
 const FavStore = ServerFavStore;
 let FAVS = [];
+
+// ---------------------------------------------------------------------------------------------
+// Theme (Northyard: html[data-theme], default dark, persisted)
+// ---------------------------------------------------------------------------------------------
+const THEME_KEY = "income-etf-lookthrough-theme";
+
+function currentTheme() {
+  return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", theme === "dark" ? "#12110f" : "#f3efe7");
+  try { localStorage.setItem(THEME_KEY, theme); } catch { /* private mode */ }
+  const btn = $("#theme");
+  if (btn) {
+    btn.textContent = theme === "dark" ? "Light" : "Dark";
+    btn.setAttribute("aria-label", theme === "dark" ? "Switch to light theme" : "Switch to dark theme");
+  }
+}
+
 
 function starBtn(t, big = false) {
   const on = FAVS.includes(t);
@@ -455,4 +479,6 @@ window.addEventListener("popstate", () => {
 let timer;
 $("#q").addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { filter = e.target.value.trim(); renderLists(); }, 150); });
 $("#q").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.value.trim()) openFund(e.target.value.trim().toUpperCase()); });
+applyTheme(currentTheme());
+if ($("#theme")) $("#theme").addEventListener("click", () => applyTheme(currentTheme() === "dark" ? "light" : "dark"));
 boot();

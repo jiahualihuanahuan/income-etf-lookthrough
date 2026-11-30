@@ -1,29 +1,49 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#12110f">
   <title>ETF Look-through</title>
+  <!-- Default is dark, matching Northyard. Applied here so the first paint is not a light flash. -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("income-etf-lookthrough-theme");
+        var theme = t === "light" ? "light" : "dark";
+        var h = document.documentElement;
+        h.setAttribute("data-theme", theme);
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute("content", theme === "dark" ? "#12110f" : "#f3efe7");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="/static/northyard-tokens.css">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
   <header class="top">
     <div class="brand">
-      <h1>ETF Look-through</h1>
+      <h1 class="display">ETF Look-through</h1>
       <p class="sub" id="dataline">Loading…</p>
     </div>
-    <div class="search">
-      <input id="q" type="search" placeholder="Filter by fund or ticker — share classes nest under the main ticker. Enter opens a ticker." autocomplete="off" aria-autocomplete="list" aria-controls="picker">
-      <div id="picker" class="picker" hidden role="listbox"></div>
+    <div class="toolbar">
+      <div class="search">
+        <input id="q" class="field-search" type="search" placeholder="Filter by fund or ticker — share classes nest under the main ticker. Enter opens a ticker." autocomplete="off" aria-autocomplete="list" aria-controls="picker">
+        <div id="picker" class="picker" hidden role="listbox"></div>
+      </div>
+      <button type="button" id="theme" class="tap theme-toggle" aria-label="Toggle theme">Light</button>
     </div>
   </header>
 
   <section class="favs" id="favs" aria-label="Favourites"></section>
 
   <nav class="tabs" id="tabs" role="tablist">
-    <button role="tab" data-list="aum" class="active">AUM</button>
-    <button role="tab" data-list="diversification">Diversification</button>
-    <button role="tab" data-list="performance">Sharpe</button>
+    <button type="button" role="tab" data-list="aum" class="active">AUM</button>
+    <button type="button" role="tab" data-list="diversification">Diversification</button>
+    <button type="button" role="tab" data-list="performance">Sharpe</button>
   </nav>
 
   <main class="lists" id="lists">
@@ -34,7 +54,7 @@
 
   <aside class="drawer" id="drawer" aria-hidden="true">
     <div class="drawer-inner">
-      <button class="close" id="close" aria-label="Close">×</button>
+      <button class="close tap" id="close" aria-label="Close">×</button>
       <div id="detail"></div>
     </div>
   </aside>
