@@ -202,7 +202,8 @@ html[data-lang="zh"] .list h2 { letter-spacing: 0; }
   border-bottom: 1px solid var(--color-line);
 }
 .list .hint label { cursor: pointer; }
-.list .scroll { overflow: auto; }
+.list .scroll { overflow: auto; } /* horizontal too, so tight Sharpe columns can scroll rather than clip */
+.list table { min-width: 100%; }
 
 .pending {
   margin: 1rem 0.9rem;
@@ -234,7 +235,7 @@ th {
   text-transform: uppercase;
   z-index: 1;
 }
-td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 0.5rem; }
 tr.row { cursor: pointer; }
 tr.row:hover { background: var(--row-hover); }
 .tk { font-weight: 500; }
@@ -264,15 +265,14 @@ tr.row:hover { background: var(--row-hover); }
   display: inline-block;
   font-size: 0.6875rem;
   font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  padding: 1px 5px;
+  padding: 0 5px;
   margin-left: 4px;
   border: 1px solid var(--color-line);
   border-radius: 0;
   background: var(--badge-bg);
   color: var(--color-muted);
   vertical-align: 1px;
+  white-space: nowrap;
 }
 .badge.warn {
   border-color: color-mix(in oklab, var(--unres) 45%, var(--color-line));
@@ -398,8 +398,6 @@ tr.row:hover { background: var(--row-hover); }
 /* Holding-type tags in the tree and merged table: square, filled with the bucket colour. */
 .pill {
   font-size: 0.6875rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   padding: 0 5px;
   border-radius: 0;
   color: var(--color-canvas);
