@@ -1,4 +1,4 @@
-# etf-lookthrough
+# income-etf-lookthrough
 #
 #   docker compose up -d --build
 #
@@ -8,10 +8,10 @@
 # restart the container after editing.
 
 services:
-  etf-lookthrough:
+  income-etf-lookthrough:
     build: .
-    image: etf-lookthrough:latest
-    container_name: etf-lookthrough
+    image: income-etf-lookthrough:latest
+    container_name: income-etf-lookthrough
     restart: unless-stopped
     ports:
       - "${HOST_PORT:-8093}:8093"

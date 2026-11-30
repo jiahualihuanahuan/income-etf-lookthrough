@@ -1,5 +1,5 @@
 # =============================================================================
-# etf-lookthrough — the ONE editable mapping/config file.
+# income-etf-lookthrough — the ONE editable mapping/config file.
 #
 # Everything the app treats as a rule or a mapping lives here, so it can be
 # changed without touching code. Restart the container (or re-run the
@@ -212,3 +212,12 @@ hamilton = ["list_type", "^look-through"]
 # Format: folder = ["column", "regex"]
 [importer.underlying_sections]
 vanguard = ["holdings_type", "^look-through$"]
+
+# -----------------------------------------------------------------------------
+# Favourites (star on every ETF row and on the fund page). Decided by Jenny
+# 2026-11-30: ONE shared list saved on the server, the same for everyone who
+# can open the app (no per-user lists, no sign-in needed).
+# -----------------------------------------------------------------------------
+[favourites]
+server_file = "favourites.json"      # in DATA_DIR: {"tickers": ["TICKER", ...], "updated": ...}
+max_items = 200

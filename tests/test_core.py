@@ -146,3 +146,48 @@ class CompoundRiskFreeTests(unittest.TestCase):
         simple = sharpe({"dates": dates, "adjclose": px}, rf,
                         {"return_frequency": "daily", "risk_free_conversion": "simple", "min_periods": 12})
         self.assertNotAlmostEqual(r["sharpe"], simple["sharpe"], places=9)
+
+
+class FavouritesTests(unittest.TestCase):
+    """Shared server-side favourites: one list for everyone, stored in DATA_DIR."""
+
+    def setUp(self):
+        import os
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = os.environ.get("DATA_DIR")
+        os.environ["DATA_DIR"] = self.tmp.name
+
+    def tearDown(self):
+        import os
+        if self.old is None:
+            os.environ.pop("DATA_DIR", None)
+        else:
+            os.environ["DATA_DIR"] = self.old
+        self.tmp.cleanup()
+
+    def test_star_unstar_shared(self):
+        from app import favourites
+        self.assertEqual(favourites.load(), [])
+        favourites.set_star("zwb", True)
+        favourites.set_star("HMAX", True)
+        favourites.set_star("ZWB", True)            # no duplicates
+        self.assertEqual(favourites.load(), ["ZWB", "HMAX"])
+        favourites.set_star("ZWB", False)
+        self.assertEqual(favourites.load(), ["HMAX"])
+
+    def test_validation_and_replace(self):
+        from app import favourites
+        self.assertEqual(favourites.save(["xiu", "bad ticker!", "XIU", "HDIV"]), ["XIU", "HDIV"])
+        with self.assertRaises(ValueError):
+            favourites.set_star("../etc", True)
+        with self.assertRaises(ValueError):
+            favourites.save("ZWB")
+
+    def test_concurrent_stars_all_kept(self):
+        import threading
+        from app import favourites
+        ts = [threading.Thread(target=favourites.set_star, args=(f"T{i}", True)) for i in range(20)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(sorted(favourites.load()), sorted(f"T{i}" for i in range(20)))

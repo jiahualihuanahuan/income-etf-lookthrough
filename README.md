@@ -11,12 +11,20 @@ The main page has three lists, side by side on a wide screen and as tabs on a na
 | List | Metric | Source |
 |---|---|---|
 | **AUM** | Cboe screener AUM (USD) | Cboe Canada screener export |
-| **Diversification** | Effective number of holdings = 1 / HHI of the final look-through security weights (higher = more diversified). The weights are re-normalized over the disclosed individual securities. Cash, derivatives, Other/undisclosed and unresolved sub-funds are excluded from the HHI and shown next to it as the **gap**. | Holdings snapshot |
-| **Sharpe** | Sharpe ratio since each fund's inception, on total returns with distributions reinvested, less the Canadian 3-month T-bill (time-varying) | Yahoo Finance adjusted close; Bank of Canada Valet `TB.CDN.90D.MID` |
+| **Diversification** | Effective number of **stocks** = 1 / HHI of the final look-through stock weights (higher = more diversified), re-normalized over the disclosed stocks. Excluded from the HHI and shown next to it: the **gap** (Other/undisclosed + unresolved sub-funds) and **non-stock** (bonds, preferreds, commodities and other non-equity securities, plus *unclassified* securities whose asset class is unknown; those are never assumed to be stocks). Funds that hold no stocks are listed as "Not ranked" with the reason. | Holdings snapshot; the stock/non-stock rules are in `[asset_class]` |
+| **Sharpe** | Sharpe ratio since each fund's inception, on **daily** total returns with distributions reinvested, less the Canadian 3-month T-bill (time-varying, compound per-day rate). Each row shows inception and years of history; funds under 3 years are badged "short". | Yahoo Finance adjusted close; Bank of Canada Valet `TB.CDN.90D.MID` |
+
+**Favourites.** Every ETF row, and every fund page, has a ☆ star. Starred ETFs show in a
+**Favourites** section above the three lists, with AUM, effective N (stocks), gap, Sharpe and
+history length for each. There is **one shared list**, saved on the server in
+`data/favourites.json`, and everyone who can open the app sees and edits the same list. No sign-in
+is involved. In the browser, all storage goes through one small `FavStore` object (`load`, `star`,
+`unstar`) in `web/app.js`. On the server it is `app/favourites.py`, which writes atomically under a
+lock, so two people starring at the same moment both win.
 
 Every ranking rule lives in `config/mappings.toml`. If a parameter is blank, that list shows a
-"not chosen yet" state and no ranking. **Right now `return_frequency` is blank, so the Sharpe list is
-pending.**
+"not chosen yet" state and no ranking. Current choices: daily returns, compound T-bill conversion
+((1 + yield)^(1/252) − 1), and stocks only for diversification.
 
 信息整理，不是买卖建议 / Information only, not investment advice.
 
@@ -42,6 +50,7 @@ python3 -m unittest discover -s tests -t .
 | `data/cboe-overview/fund_overview.csv` | optional; inception dates and names for funds that are not on the list | copy from the earlier Cboe crawl |
 | `data/riskfree.json` | Bank of Canada 3-month T-bill yields, daily from 2001 | `scripts/fetch_riskfree.py` |
 | `data/prices/<T>.json` | daily adjusted close for each listed ETF | `scripts/fetch_prices.py` |
+| `data/favourites.json` | the shared favourites list | the ☆ buttons in the app |
 
 Refresh everything with one command:
 
@@ -104,8 +113,14 @@ Add a `[names]` entry when the UI shows a sub-fund as unresolved that you know t
 
 ## API
 
-`GET /api/lists`, `GET /api/fund/<TICKER>` (any fund in the snapshot, not only listed ones),
-`GET /api/status`, `POST /api/reload`, `GET /healthz`.
+- `GET /api/lists`
+- `GET /api/fund/<TICKER>`: any fund in the snapshot, not only listed ones
+- `GET /api/status`
+- `POST /api/reload`
+- `GET /healthz`
+- `GET /api/favourites`
+- `PUT /api/favourites` with `{"tickers": [...]}`
+- `POST /api/favourites/<T>` (star) and `DELETE /api/favourites/<T>` (unstar)
 
 ## Credits
 

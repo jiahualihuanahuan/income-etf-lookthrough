@@ -16,7 +16,7 @@ from app.config import data_path, load_config  # noqa: E402
 def main() -> None:
     series = load_config()["rankings"]["performance"]["risk_free_series"]
     url = f"https://www.bankofcanada.ca/valet/observations/{series}/json?start_date=1990-01-01"
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "etf-lookthrough"}), timeout=60) as r:
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "income-etf-lookthrough"}), timeout=60) as r:
         data = json.load(r)
     obs = []
     for o in data["observations"]:

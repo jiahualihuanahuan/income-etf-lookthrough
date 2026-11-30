@@ -18,6 +18,62 @@ const BUCKETS = [
 
 let LISTS = null;
 let filter = "";
+let BY_TICKER = {};   // ticker -> summary row (from any of the three lists)
+
+// ---------------------------------------------------------------------------------------------
+// Favourites storage interface. Jenny's choice: ONE shared list on the server (same for everyone).
+// To change where favourites live, provide another object with the same three methods.
+// ---------------------------------------------------------------------------------------------
+const ServerFavStore = {
+  async load() { const r = await fetch("/api/favourites"); return (await r.json()).tickers || []; },
+  async star(t) { const r = await fetch("/api/favourites/" + encodeURIComponent(t), { method: "POST" }); return (await r.json()).tickers; },
+  async unstar(t) { const r = await fetch("/api/favourites/" + encodeURIComponent(t), { method: "DELETE" }); return (await r.json()).tickers; },
+};
+const FavStore = ServerFavStore;
+let FAVS = [];
+
+function starBtn(t, big = false) {
+  const on = FAVS.includes(t);
+  return `<button class="star${on ? " on" : ""}${big ? " big" : ""}" data-star="${esc(t)}" title="${on ? "Remove from" : "Add to"} favourites (shared)" aria-pressed="${on}">${on ? "★" : "☆"}</button>`;
+}
+
+async function toggleStar(t) {
+  try {
+    FAVS = FAVS.includes(t) ? await FavStore.unstar(t) : await FavStore.star(t);
+  } catch (e) {
+    alert("Could not save favourites: " + e);
+    return;
+  }
+  renderFavs();
+  renderLists();
+  document.querySelectorAll(`button.star[data-star="${CSS.escape(t)}"]`).forEach((b) => {
+    const on = FAVS.includes(t);
+    b.classList.toggle("on", on);
+    b.textContent = on ? "★" : "☆";
+  });
+}
+
+function renderFavs() {
+  const el = $("#favs");
+  if (!FAVS.length) {
+    el.innerHTML = `<h2>★ Favourites</h2><p class="empty">No favourites yet — click ☆ next to any ETF. The list is shared: everyone who opens this app sees the same favourites.</p>`;
+    return;
+  }
+  el.innerHTML = `<h2>★ Favourites <span class="muted" style="font-weight:400;font-size:12px">shared list · ${FAVS.length}</span></h2>
+  <table><thead><tr><th>Fund</th><th class="num">AUM (USD)</th><th class="num">Eff. N (stocks)</th><th class="num">Gap</th><th class="num">Sharpe</th><th class="num">History</th></tr></thead><tbody>
+  ${FAVS.map((t) => {
+    const r = BY_TICKER[t];
+    if (!r) return `<tr class="row" data-t="${esc(t)}"><td>${starBtn(t)}<span class="tk">${esc(t)}</span><span class="nm">not on the current Cboe list</span></td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>`;
+    const sh = r.sharpe || {};
+    const gap = (r.other || 0) + (r.unresolved || 0);
+    return `<tr class="row" data-t="${esc(t)}"><td>${starBtn(t)}<span class="tk">${esc(t)}</span>${holdingsBadge(r)}<span class="nm">${esc(r.name)}</span></td>
+      <td class="num">${money(r.aum)}</td>
+      <td class="num">${r.effectiveN ? r.effectiveN.toFixed(1) : `<span class="muted" title="${esc(r.hasHoldings ? "no stocks after look-through" : "no holdings data")}">–</span>`}</td>
+      <td class="num">${r.hasHoldings ? pct(gap) : "–"}</td>
+      <td class="num">${sh.sharpe != null ? sh.sharpe.toFixed(2) : `<span class="muted" title="${esc(sh.error || "")}">–</span>`}</td>
+      <td class="num">${sh.years != null ? sh.years.toFixed(1) + " y" : "–"}${r.inception ? `<span class="nm">since ${esc(r.inception)}</span>` : ""}</td></tr>`;
+  }).join("")}</tbody></table>`;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Lists
@@ -39,7 +95,7 @@ function renderAum(sec, L) {
   sec.innerHTML = `<h2>${esc(L.title)}</h2><p class="hint">Cboe Canada screener, AUM in USD. ${rows.length} funds.</p>
   <div class="scroll"><table><thead><tr><th class="num">#</th><th>Fund</th><th class="num">AUM (USD)</th></tr></thead><tbody>
   ${rows.map((r) => `<tr class="row" data-t="${esc(r.ticker)}"><td class="num muted">${L.rows.indexOf(r) + 1}</td>
-    <td><span class="tk">${esc(r.ticker)}</span>${holdingsBadge(r)}<span class="nm">${esc(r.name)}</span></td>
+    <td>${starBtn(r.ticker)}<span class="tk">${esc(r.ticker)}</span>${holdingsBadge(r)}<span class="nm">${esc(r.name)}</span></td>
     <td class="num">${money(r.aum)}</td></tr>`).join("")}
   </tbody></table></div>`;
 }
@@ -60,14 +116,14 @@ function renderDiv(sec, L) {
     const gap = (r.other || 0) + (r.unresolved || 0);
     const ns = (r.nonStockShare || 0) + (r.unclassifiedShare || 0);
     return `<tr class="row" data-t="${esc(r.ticker)}"><td class="num muted">${L.rows.indexOf(r) + 1}</td>
-    <td><span class="tk">${esc(r.ticker)}</span>${holdingsBadge(r)}<span class="nm">${esc(r.name)}</span></td>
+    <td>${starBtn(r.ticker)}<span class="tk">${esc(r.ticker)}</span>${holdingsBadge(r)}<span class="nm">${esc(r.name)}</span></td>
     <td class="num"><b>${r.effectiveN.toFixed(1)}</b></td><td class="num">${r.stockCount}</td>
     <td class="num ${gap > 0.1 ? "" : "muted"}" style="${gap > 0.1 ? "color:var(--unres)" : ""}">${pct(gap)}</td>
     <td class="num ${ns > 0.1 ? "" : "muted"}" title="non-stock ${pct(r.nonStockShare || 0)} · unclassified ${pct(r.unclassifiedShare || 0)}">${pct(ns)}</td></tr>`;
   }).join("")}
   </tbody></table>
   ${un.length ? `<p class="sub-h">Not ranked (${un.length})</p><table><tbody>${un.map((r) =>
-    `<tr class="row" data-t="${esc(r.ticker)}"><td><span class="tk">${esc(r.ticker)}</span><span class="nm">${esc(r.name)}</span></td><td class="muted">${esc(r.unrankedReason)}</td></tr>`).join("")}</tbody></table>` : ""}
+    `<tr class="row" data-t="${esc(r.ticker)}"><td>${starBtn(r.ticker)}<span class="tk">${esc(r.ticker)}</span><span class="nm">${esc(r.name)}</span></td><td class="muted">${esc(r.unrankedReason)}</td></tr>`).join("")}</tbody></table>` : ""}
   </div>`;
 }
 
@@ -84,14 +140,14 @@ function renderPerf(sec, L) {
     const s = r.sharpe;
     const short = s.years < 3;
     return `<tr class="row" data-t="${esc(r.ticker)}"><td class="num muted">${L.rows.indexOf(r) + 1}</td>
-    <td><span class="tk">${esc(r.ticker)}</span>${short ? '<span class="badge warn" title="Less than 3 years of history">short</span>' : ""}<span class="nm">${esc(r.name)}</span></td>
+    <td>${starBtn(r.ticker)}<span class="tk">${esc(r.ticker)}</span>${short ? '<span class="badge warn" title="Less than 3 years of history">short</span>' : ""}<span class="nm">${esc(r.name)}</span></td>
     <td class="num"><b>${s.sharpe.toFixed(2)}</b></td>
     <td class="num" title="Price window ${esc(s.start)} → ${esc(s.end)}${s.note ? " — " + esc(s.note) : ""}">${esc(r.inception || r.firstPrice || "–")}</td>
     <td class="num">${s.years.toFixed(1)}${s.note ? " *" : ""}</td></tr>`;
   }).join("")}
   </tbody></table>
   ${un.length ? `<p class="sub-h">Not ranked (${un.length})</p><table><tbody>${un.map((r) =>
-    `<tr class="row" data-t="${esc(r.ticker)}"><td><span class="tk">${esc(r.ticker)}</span><span class="nm">${esc(r.name)}</span></td><td class="muted">${esc(r.sharpe.error)}</td></tr>`).join("")}</tbody></table>` : ""}
+    `<tr class="row" data-t="${esc(r.ticker)}"><td>${starBtn(r.ticker)}<span class="tk">${esc(r.ticker)}</span><span class="nm">${esc(r.name)}</span></td><td class="muted">${esc(r.sharpe.error)}</td></tr>`).join("")}</tbody></table>` : ""}
   </div>`;
 }
 
@@ -138,7 +194,7 @@ function renderDetail(d) {
   const el = $("#detail");
   const offList = s.onList === false ? `<p class="muted">Not on the current Cboe list — look-through only.</p>` : "";
   if (!lt) {
-    el.innerHTML = `<div class="detail"><h2>${esc(s.ticker)}</h2><p class="muted">${esc(s.name)} · ${esc(s.issuer)}</p>
+    el.innerHTML = `<div class="detail"><h2>${starBtn(s.ticker, true)}${esc(s.ticker)}</h2><p class="muted">${esc(s.name)} · ${esc(s.issuer)}</p>
       <div class="pending"><b>Unresolved.</b> No holdings data for this fund in the current snapshot, so there is no look-through.
       Nothing is estimated.</div>${sharpeCard(s)}</div>`;
     return;
@@ -148,7 +204,7 @@ function renderDetail(d) {
   const unres = lt.leaves.filter((l) => l.bucket === "unresolved");
   const sec = lt.leaves.filter((l) => l.bucket !== "unresolved");
   el.innerHTML = `<div class="detail">
-    <h2>${esc(lt.ticker)}</h2><p class="muted">${esc(lt.name)}${s.issuer ? " · " + esc(s.issuer) : ""}${s.aum ? " · AUM " + money(s.aum) + " USD" : ""}</p>${offList}
+    <h2>${starBtn(lt.ticker, true)}${esc(lt.ticker)}</h2><p class="muted">${esc(lt.name)}${s.issuer ? " · " + esc(s.issuer) : ""}${s.aum ? " · AUM " + money(s.aum) + " USD" : ""}</p>${offList}
     <div class="cards">
       <div class="card"><div class="k">Effective # of stocks</div><div class="v">${lt.effectiveN ? lt.effectiveN.toFixed(1) : "–"}</div></div>
       <div class="card"><div class="k">Stocks</div><div class="v">${lt.stockCount.toLocaleString()} <span class="muted" style="font-size:12px">${pct(lt.stockShare)}</span></div></div>
@@ -214,6 +270,12 @@ function closeFund(push = true) {
 async function boot() {
   const [lists, status] = await Promise.all([fetch("/api/lists").then((r) => r.json()), fetch("/api/status").then((r) => r.json())]);
   LISTS = lists;
+  BY_TICKER = {};
+  for (const L of [lists.aum, lists.diversification, lists.performance]) {
+    for (const r of [...(L.rows || []), ...(L.unranked || [])]) BY_TICKER[r.ticker] = BY_TICKER[r.ticker] || r;
+  }
+  try { FAVS = await FavStore.load(); } catch { FAVS = []; }
+  renderFavs();
   const cl = status.cboeList || {};
   $("#dataline").innerHTML = cl.file
     ? `Cboe list: ${esc(cl.file)} (${cl.rows} ETFs) · holdings found for ${status.withHoldings}, unresolved ${status.withoutHoldings} · snapshot built ${esc((status.snapshot.generated || "").slice(0, 10))}`
@@ -227,6 +289,8 @@ document.addEventListener("change", (e) => {
   if (e.target.id === "hidegaps") { hideGaps = e.target.checked; renderLists(); }
 });
 document.addEventListener("click", (e) => {
+  const st = e.target.closest("button.star");
+  if (st) { e.stopPropagation(); toggleStar(st.dataset.star); return; }
   const tr = e.target.closest("tr.row");
   if (tr) openFund(tr.dataset.t);
   const tab = e.target.closest(".tabs button");

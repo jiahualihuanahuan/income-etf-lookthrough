@@ -1,4 +1,4 @@
-# etf-lookthrough — Python standard library only (no pip install, no API keys).
+# income-etf-lookthrough — Python standard library only (no pip install, no API keys).
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DATA_DIR=/data PORT=8093 HOST=0.0.0.0 TZ=America/Toronto
 WORKDIR /app

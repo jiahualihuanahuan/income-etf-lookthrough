@@ -73,3 +73,13 @@ a { color: var(--accent); }
   .list { display: none; border-top-left-radius: 0; }
   .list.active { display: flex; }
 }
+
+/* Favourites */
+.favs { margin: 14px 20px 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.favs h2 { margin: 0 0 6px; font-size: 15px; }
+.favs .empty { color: var(--muted); font-size: 13px; margin: 2px 0 4px; }
+.favs table td, .favs table th { padding: 5px 8px; }
+.star { border: 0; background: none; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px 0 0; color: #c5ccd6; vertical-align: -1px; }
+.star.on { color: #f5a524; }
+.star:hover { color: #f5a524; }
+.star.big { font-size: 22px; vertical-align: -3px; }
