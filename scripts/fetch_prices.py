@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Cache daily adjusted-close history (total return, distributions reinvested) for every ETF on the Cboe list.
+"""Cache daily adjusted-close history (total return, distributions reinvested) for every ETF on the Cboe list (screener plus [extra_funds]).
 
 Source: Yahoo Finance chart API (free, unofficial, no key). Tries TICKER.TO, then TICKER.NE
 (Cboe Canada listings). "XUS.U" becomes "XUS-U.TO". Files go to DATA_DIR/prices/<TICKER>.json;
 existing files younger than --max-age-hours are skipped, so re-running only refreshes stale ones.
 
-  python3 scripts/fetch_prices.py               # whole Cboe list
+  python3 scripts/fetch_prices.py               # whole Cboe list (screener + extra_funds)
   python3 scripts/fetch_prices.py XIU BMAX      # just these
 """
 from __future__ import annotations

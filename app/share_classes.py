@@ -170,7 +170,9 @@ def _pick(members: list[dict], main: dict, rule: str, value, aum_col: str, highe
     """Return the class row whose metric the grouped row shows (rows without a value are skipped)."""
     have = [m for m in members if value(m) is not None]
     if rule == "main":
-        return main if value(main) is not None else None
+        # Always the main class, even when the metric is missing, so unranked
+        # reasons (no stocks, no prices, …) come from that class rather than a blank row.
+        return main
     if not have:
         return None
     if rule == "largest_aum":
@@ -208,9 +210,16 @@ def group_rows(rows: list[dict], cfg: dict) -> list[dict]:
 
         # AUM
         if aum_rule == "sum":
-            vals = [m.get(aum_col) for m in members if m.get(aum_col) is not None]
-            g[aum_col] = sum(vals) if vals else None
-            info["aum"] = f"sum of {len(vals)} classes"
+            # Only sum when every listed class has a USD AUM. A partial sum (e.g. a
+            # CAD class with no USD figure plus a USD class) would understate the fund.
+            missing = [m["ticker"] for m in members if m.get(aum_col) is None]
+            if missing:
+                g[aum_col] = None
+                info["aum"] = f"sum incomplete: USD AUM missing for {', '.join(missing)}"
+            else:
+                vals = [m.get(aum_col) for m in members]
+                g[aum_col] = sum(vals) if vals else None
+                info["aum"] = f"sum of {len(vals)} classes"
         else:
             info["aum"] = f.main
 

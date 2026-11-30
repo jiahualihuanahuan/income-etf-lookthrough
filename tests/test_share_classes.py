@@ -111,6 +111,37 @@ class GroupRowsTests(unittest.TestCase):
         self.assertEqual(g["effectiveN"], 21)
         self.assertEqual(g["groupInfo"]["sharpe"], "UYLD")
 
+    def test_main_rule_keeps_lookthrough_when_metric_is_missing(self):
+        cfg = sc(group_aum="sum", group_sharpe="main", group_diversification="main")
+        # Preferred-heavy fund: holdings but no stocks, so no effective N.
+        main = row("BEPR", 10, sharpe=0.3, inception="2021-11-26")
+        main.update(hasHoldings=True, nonStockShare=0.431, other=0.569, unresolved=0.0,
+                    stockCount=0, unclassifiedShare=0.0)
+        other = row("BEPR.U", 2, sharpe=0.1, inception="2022-02-04")
+        other.update(hasHoldings=True, nonStockShare=0.431, other=0.569, unresolved=0.0,
+                     stockCount=0, unclassifiedShare=0.0)
+        g = group_rows([main, other], cfg)[0]
+        self.assertIsNone(g.get("effectiveN"))
+        self.assertEqual(g["nonStockShare"], 0.431)
+        self.assertEqual(g["other"], 0.569)
+        self.assertTrue(g["hasHoldings"])
+        self.assertEqual(g["groupInfo"]["diversification"], "BEPR")
+        self.assertEqual(g["sharpe"]["sharpe"], 0.3)
+
+    def test_sum_aum_is_none_when_a_class_lacks_usd(self):
+        # A partial sum would understate the fund (e.g. CAD class + USD class).
+        cfg = sc(group_aum="sum", group_sharpe="main", group_diversification="main")
+        g = group_rows([
+            row("BEPR", None, sharpe=0.4, effective_n=8, inception="2021-11-26", aum_cad=53_718_371),
+            row("BEPR.U", 2_718_390, sharpe=0.3, effective_n=8, inception="2022-02-04"),
+        ], cfg)[0]
+        self.assertEqual(g["ticker"], "BEPR")
+        self.assertIsNone(g["aum"])
+        self.assertIn("sum incomplete", g["groupInfo"]["aum"])
+        self.assertIn("BEPR", g["groupInfo"]["aum"])
+        self.assertEqual(g["sharpe"]["sharpe"], 0.4)
+        self.assertEqual([c["ticker"] for c in g["classes"]], ["BEPR", "BEPR.U"])
+
     def test_missing_group_aum_raises_no_silent_default(self):
         cfg = sc()  # no group_* keys
         with self.assertRaises(ShareClassConfigError) as cm:

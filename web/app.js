@@ -170,15 +170,20 @@ function countHint(rows) {
 function renderAum(sec, L) {
   if (L.state && L.state !== "ok" && L.state !== "empty") return renderPending(sec, L);
   const rows = (L.rows || []).filter(familyMatches);
+  const un = (L.unranked || []).filter(familyMatches);
   const aumNote = (r) => (r.groupInfo && String(r.groupInfo.aum).startsWith("sum")) ? "sum of classes" : "";
-  sec.innerHTML = `<h2>${esc(L.title)}</h2><p class="hint">Cboe Canada screener, AUM in USD. ${countHint(rows)}. Share classes of the same fund are grouped; expand a row to see each class.</p>
+  sec.innerHTML = `<h2>${esc(L.title)}</h2><p class="hint">Cboe Canada screener, AUM in USD. ${countHint(rows)}. Share classes of the same fund are grouped; expand a row to see each class. Funds whose USD AUM is not published (overview AUM in another currency is never converted) appear below, unranked, with an em dash in the USD column.</p>
   <div class="scroll"><table><thead><tr><th class="num">#</th><th>Fund</th><th class="num">AUM (USD)</th></tr></thead><tbody>
   ${groupBody(rows,
     (r) => `<tr class="row" data-t="${esc(r.ticker)}"><td class="num muted">${L.rows.indexOf(r) + 1}</td>
       <td>${fundCell(r)}</td><td class="num" title="${esc(aumNote(r))}">${money(r.aum)}</td></tr>`,
     (c) => `<tr class="row class-row" data-t="${esc(c.ticker)}"><td></td>
       <td>${fundCell(c, { child: true })}</td><td class="num">${money(c.aum)}</td></tr>`)}
-  </tbody></table></div>`;
+  </tbody></table>
+  ${un.length ? `<p class="sub-h">Not ranked (${countHint(un)})</p><table><tbody>${groupBody(un,
+    (r) => `<tr class="row" data-t="${esc(r.ticker)}"><td>${fundCell(r)}</td><td class="num">${money(r.aum)}</td><td class="muted">${esc(r.unrankedReason)}</td></tr>`,
+    (c) => `<tr class="row class-row" data-t="${esc(c.ticker)}"><td>${fundCell(c, { child: true })}</td><td class="num">${money(c.aum)}</td><td class="muted"></td></tr>`)}</tbody></table>` : ""}
+  </div>`;
 }
 
 let hideGaps = false;

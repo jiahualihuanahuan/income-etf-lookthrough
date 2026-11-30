@@ -111,11 +111,23 @@ def read_universe() -> tuple[dict[str, dict], dict[str, str]]:
 
 
 def list_tickers() -> list[str]:
+    """Tickers the weekly refresh fetches: the Cboe screener plus [extra_funds], no duplicates."""
+    from app.config import extra_fund_tickers
     p = newest_list_file()
-    if not p:
-        return []
-    with open(p, newline="", encoding="utf-8-sig", errors="replace") as fh:
-        return [t for t in (split_ticker(r.get("ticker", ""))[0] for r in csv.DictReader(fh)) if t]
+    seen: set[str] = set()
+    out: list[str] = []
+    if p:
+        with open(p, newline="", encoding="utf-8-sig", errors="replace") as fh:
+            for r in csv.DictReader(fh):
+                t, _ = split_ticker(r.get("ticker", ""))
+                if t and t not in seen:
+                    seen.add(t)
+                    out.append(t)
+    for t in extra_fund_tickers():
+        if t not in seen:
+            seen.add(t)
+            out.append(t)
+    return out
 
 
 def adapter_for(issuer: str) -> str:

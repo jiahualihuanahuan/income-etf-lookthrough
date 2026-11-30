@@ -31,3 +31,23 @@ def data_path(key: str) -> Path | None:
     """Path for a [sources] entry, relative to DATA_DIR. None when the entry is blank."""
     rel = load_config()["sources"].get(key, "")
     return data_dir() / rel if rel else None
+
+
+def extra_fund_tickers(cfg: dict | None = None) -> list[str]:
+    """Tickers from [extra_funds].tickers, uppercased and de-duplicated, order preserved.
+
+    A ticker already on the Cboe screener is still returned here; the list loader
+    treats it as a no-op (no duplicate row).
+    """
+    if cfg is None:
+        cfg = load_config()
+    raw = (cfg.get("extra_funds") or {}).get("tickers") or []
+    from .normalize import split_ticker
+    out, seen = [], set()
+    for item in raw:
+        t, _ = split_ticker(str(item).strip())
+        if t and t not in seen:
+            seen.add(t)
+            out.append(t)
+    return out
+

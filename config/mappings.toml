@@ -36,6 +36,40 @@ aum_cad   = ["aum_cad", "CAD:aum", "cad_aum"]
 inception = ["inception_date", "creationDate_iso", "inception", "Inception Date"]
 
 # -----------------------------------------------------------------------------
+# Extra funds that are not on the Cboe options-strategies screener but should
+# still appear in the app (lists, picker, look-through). Jenny maintains this
+# list.
+#
+# How to add a ticker:
+#   1. Confirm the fund is in data/cboe-overview/fund_overview.csv (every
+#      CAD-listed ETF). Name, AUM, inception and currency are taken from that
+#      row. A missing field is shown as an em dash; never fill one in by hand
+#      and never convert a non-USD AUM into USD.
+#   2. Add the ticker below, one quoted string per line (order is kept). Share
+#      classes (.U, .B, …) are listed individually; grouping still follows
+#      [share_classes] — so BEPR.U nests under BEPR via the .U suffix. Do not
+#      put a real share class in standalone unless it is a different fund.
+#   3. Restart the app, or wait for the weekly refresh. The refresh honours
+#      this list: holdings and prices are fetched for these tickers too.
+#   4. A ticker that is already on the screener is ignored (no duplicate row).
+#      Leaving it here is fine; it documents the request.
+#
+# The six names below were requested 2026-11-30. HBIE, GRCC and HBIG are
+# already on the options-strategies screener — they stay in the list as a
+# no-op so that is on record.
+# -----------------------------------------------------------------------------
+[extra_funds]
+tickers = [
+    "BMAX",
+    "HBIE",
+    "BEPR",
+    "BEPR.U",
+    "GRCC",
+    "HBIG",
+]
+
+
+# -----------------------------------------------------------------------------
 # The three lists on the main page (decided by Jenny 2026-11-30).
 # -----------------------------------------------------------------------------
 [rankings.aum]

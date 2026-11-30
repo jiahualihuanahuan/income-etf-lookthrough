@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from .config import data_dir, data_path, load_config
+from .config import data_dir, data_path, extra_fund_tickers, load_config
 from .lookthrough import compose
 from .normalize import split_ticker
 from .share_classes import ShareClassConfigError, enabled as share_classes_enabled, group_rows
@@ -38,8 +38,52 @@ def _pick(row: dict, candidates: list[str]) -> str:
     return ""
 
 
+def load_overview_funds() -> dict[str, dict]:
+    """ticker -> name, issuer, inception, currency, aum (USD), aum_cad, aum_as_of.
+
+    USD AUM is taken only from an aum_usd column, or from aum when the trading (else
+    base) currency is USD. CAD AUM is taken from aum_cad, or from aum when the currency
+    is CAD. Never converts one currency into the other.
+    """
+    p = data_path("fund_overview_csv")
+    out: dict[str, dict] = {}
+    if not p or not p.exists():
+        return out
+    with open(p, newline="", encoding="utf-8-sig", errors="replace") as fh:
+        for r in csv.DictReader(fh):
+            t, _ = split_ticker(r.get("ticker", ""))
+            if not t:
+                continue
+            trading = (_pick(r, ["trading_currency", "currency", "quote_currency"]) or "").upper()
+            base = (_pick(r, ["base_currency"]) or "").upper()
+            currency = trading or base
+            aum_usd = _num(_pick(r, ["aum_usd", "usd_aum"]))
+            aum_cad = _num(_pick(r, ["aum_cad", "cad_aum"]))
+            aum_native = _num(_pick(r, ["aum"]))
+            if aum_usd is None and aum_native is not None and currency == "USD":
+                aum_usd = aum_native
+            if aum_cad is None and aum_native is not None and currency == "CAD":
+                aum_cad = aum_native
+            out[t] = {
+                "name": r.get("name") or "",
+                "issuer": r.get("issuer") or "",
+                "inception": (r.get("inception_date") or "")[:10],
+                "aum": aum_usd,
+                "aum_cad": aum_cad,
+                "currency": currency,
+                "asset_classes": r.get("asset_classes") or "",
+                "aum_as_of": (r.get("nav_aum_as_of") or r.get("aum_as_of") or "")[:10],
+            }
+    return out
+
+
 def load_cboe_list() -> tuple[list[dict], dict]:
-    """Rows: ticker, name, issuer, aum, aum_cad, inception. Meta: file used (or why none)."""
+    """Rows: ticker, name, issuer, aum, aum_cad, inception. Meta: file used (or why none).
+
+    Appends [extra_funds] that are not already on the screener. Name, AUM, inception and
+    currency come from the Cboe fund overview; a missing field stays empty (the UI shows
+    an em dash). A ticker already on the screener is a no-op, listed in meta.
+    """
     cfg = load_config()
     files = sorted(data_dir().glob(cfg["sources"]["cboe_list_glob"]), key=lambda p: p.stat().st_mtime)
     if not files:
@@ -58,27 +102,44 @@ def load_cboe_list() -> tuple[list[dict], dict]:
                 "aum": _num(_pick(r, cols["aum"])), "aum_cad": _num(_pick(r, cols["aum_cad"])),
                 "inception": _pick(r, cols["inception"])[:10],
             })
-    return rows, {"file": path.name, "rows": len(rows)}
+    ov = load_overview_funds()
+    already, added, missing_ov = [], [], []
+    for t in extra_fund_tickers(cfg):
+        if t in seen:
+            already.append(t)
+            continue
+        o = ov.get(t, {})
+        if t not in ov:
+            missing_ov.append(t)
+        seen.add(t)
+        added.append(t)
+        rows.append({
+            "ticker": t,
+            "name": o.get("name") or "",
+            "issuer": o.get("issuer") or "",
+            "aum": o.get("aum"),
+            "aum_cad": o.get("aum_cad"),
+            "currency": o.get("currency") or "",
+            "inception": o.get("inception") or "",
+            "aum_as_of": o.get("aum_as_of") or "",
+            "extra": True,
+        })
+    return rows, {
+        "file": path.name, "rows": len(rows),
+        "extra_added": added,
+        "extra_already_on_screener": already,
+        "extra_missing_overview": missing_ov,
+    }
 
 
 def _overview() -> tuple[dict[str, str], dict[str, str]]:
-    """(ticker -> inception, ticker -> name) from the optional earlier Cboe fund-overview crawl.
+    """(ticker -> inception, ticker -> name) from the optional Cboe fund-overview crawl.
 
     Covers ~2,100 Canadian ETFs, so sub-funds outside the screener list still get a name and are
     recognised as funds."""
-    p = data_path("fund_overview_csv")
-    inc: dict[str, str] = {}
-    names: dict[str, str] = {}
-    if p and p.exists():
-        with open(p, newline="", encoding="utf-8", errors="replace") as fh:
-            for r in csv.DictReader(fh):
-                t, _ = split_ticker(r.get("ticker", ""))
-                if not t:
-                    continue
-                if r.get("inception_date"):
-                    inc[t] = r["inception_date"][:10]
-                if r.get("name"):
-                    names[t] = r["name"]
+    ov = load_overview_funds()
+    inc = {t: d["inception"] for t, d in ov.items() if d.get("inception")}
+    names = {t: d["name"] for t, d in ov.items() if d.get("name")}
     return inc, names
 
 
@@ -132,10 +193,14 @@ class Store:
             t = r["ticker"]
             lt = compose(t, funds, names, listed) if t in funds else None
             inception = r["inception"] or ov.get(t, "")
+            if r.get("extra"):
+                src = "Cboe fund overview" if inception else ""
+            else:
+                src = "Cboe list" if r["inception"] else ("Cboe fund overview" if inception else "")
             s = {
                 **r,
                 "inception": inception,
-                "inceptionSource": "Cboe list" if r["inception"] else ("Cboe fund overview" if inception else ""),
+                "inceptionSource": src,
                 "hasHoldings": t in funds,
             }
             if lt:
@@ -191,7 +256,15 @@ class Store:
             out["aum"] = blocked
         else:
             aum_rows = sorted([r for r in rows if r.get(col) is not None], key=lambda r: -r[col])
-            out["aum"] = {"title": rk["aum"]["title"], "state": "ok" if aum_rows else "empty", "column": col, "rows": aum_rows}
+            aum_unranked = [{**r, "unrankedReason": _aum_unranked_reason(r, col)}
+                            for r in rows if r.get(col) is None]
+            out["aum"] = {
+                "title": rk["aum"]["title"],
+                "state": "ok" if (aum_rows or aum_unranked) else "empty",
+                "column": col,
+                "rows": aum_rows,
+                "unranked": aum_unranked,
+            }
 
         dv = rk["diversification"]
         blocked = payload(dv["title"], gapFilter=dv.get("gap_filter"))
@@ -313,3 +386,34 @@ def _stamp() -> tuple:
     paths = [data_path("holdings_snapshot"), data_dir() / "refresh" / "last_run.json"]
     paths += sorted(data_dir().glob(cfg["cboe_list_glob"]))
     return tuple((str(p), p.stat().st_mtime) for p in paths if p and p.exists())
+
+def _fmt_native_aum(row: dict) -> str:
+    """Published non-USD AUM for a reason string, or empty if none is on the row."""
+    if row.get("aum_cad") is None:
+        return ""
+    cur = row.get("currency") or "CAD"
+    asof = f" as of {row['aum_as_of']}" if row.get("aum_as_of") else ""
+    return f"{row['aum_cad']:,.0f} {cur}{asof}"
+
+
+def _aum_unranked_reason(r: dict, col: str = "aum") -> str:
+    """Why this fund is not on the ranked USD AUM list. Never invents an FX conversion."""
+    gi = str((r.get("groupInfo") or {}).get("aum") or "")
+    if gi.startswith("sum incomplete"):
+        parts = []
+        for m in r.get("classes") or [r]:
+            if m.get(col) is not None:
+                continue
+            native = _fmt_native_aum(m)
+            if native:
+                parts.append(f"{m['ticker']} {native}")
+            else:
+                parts.append(f"{m['ticker']} has no USD AUM in the Cboe fund overview")
+        base = "USD AUM not published for every class (cannot sum mixed or missing currencies)"
+        return base + (": " + "; ".join(parts) if parts else "")
+    native = _fmt_native_aum(r)
+    if native:
+        return f"USD AUM not in the Cboe fund overview (published AUM {native})"
+    if r.get("extra"):
+        return "AUM not in the Cboe fund overview"
+    return "AUM not in the Cboe list"
