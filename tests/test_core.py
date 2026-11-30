@@ -3,12 +3,12 @@ import math
 import unittest
 
 from app.lookthrough import compose
-from app.normalize import classify, norm_name, split_ticker
+from app.normalize import asset_of, classify, norm_name, split_ticker
 from app.sharpe import sharpe
 
 
-def h(key, w, name=None, kind="security"):
-    return {"key": key, "name": name or key, "weight": w, "kind": kind}
+def h(key, w, name=None, kind="security", asset="stock"):
+    return {"key": key, "name": name or key, "weight": w, "kind": kind, "asset": asset}
 
 
 class TickerTests(unittest.TestCase):
@@ -63,10 +63,40 @@ class LookthroughTests(unittest.TestCase):
         s = sum(sec)
         self.assertAlmostEqual(r["effectiveN"], 1 / sum((x / s) ** 2 for x in sec))
 
+    def test_stocks_only_hhi(self):
+        funds = {
+            "MIX": {"holdings": [h("S1", 0.3), h("S2", 0.1), h("BOND", 0.4, "Canada 2.5% 2030", asset="nonstock"),
+                                 h("Q", 0.1, "Mystery holding", asset="unclassified"), h("CASH", 0.1, "Cash", "cash")],
+                    "complete": True},
+        }
+        r = compose("MIX", funds, {}, {"MIX"})
+        # 1/HHI over the two stocks only, re-normalized: weights 0.75 / 0.25 -> 1 / (0.5625 + 0.0625) = 1.6
+        self.assertAlmostEqual(r["effectiveN"], 1.6)
+        self.assertEqual(r["stockCount"], 2)
+        self.assertAlmostEqual(r["stockShare"], 0.4)
+        self.assertAlmostEqual(r["nonStockShare"], 0.4)
+        self.assertAlmostEqual(r["unclassifiedShare"], 0.1)
+
+    def test_no_stocks(self):
+        funds = {"BONDS": {"holdings": [h("B1", 0.5, asset="nonstock"), h("B2", 0.5, asset="nonstock")], "complete": True}}
+        self.assertIsNone(compose("BONDS", funds, {}, {"BONDS"})["effectiveN"])
+
     def test_cycle(self):
         r = self.run_ok("LOOP")
         self.assertAlmostEqual(r["buckets"]["unresolved"], 1.0)
         self.assertTrue(r["notes"])
+
+
+class AssetClassTests(unittest.TestCase):
+    def test_order(self):
+        self.assertEqual(asset_of("Royal Bank", "Equity")[0], "stock")
+        self.assertEqual(asset_of("Canada Govt", "Fixed Income")[0], "nonstock")
+        self.assertEqual(asset_of("Anything", "", True)[0], "nonstock")              # coupon/maturity
+        self.assertEqual(asset_of("ENBRIDGE 4.5% 06/15/2031")[0], "nonstock")       # name pattern
+        self.assertEqual(asset_of("Dividend 15 Split Corp. Preferred Shares")[0], "nonstock")
+        self.assertEqual(asset_of("Royal Bank", "", False, "Equity")[0], "stock")    # fund-level fallback
+        self.assertEqual(asset_of("Royal Bank", "", False, "Equity|Fixed Income")[0], "unclassified")
+        self.assertEqual(asset_of("Royal Bank")[0], "unclassified")                  # never assumed
 
 
 class SharpeTests(unittest.TestCase):
@@ -82,7 +112,8 @@ class SharpeTests(unittest.TestCase):
             px.append(p)
             p *= 1.02 if i % 2 == 0 else 1.0
         rf = [("2000-01-01", 1.2)]
-        r = sharpe({"dates": dates, "adjclose": px}, rf, {"return_frequency": "monthly", "min_periods": 12})
+        r = sharpe({"dates": dates, "adjclose": px}, rf,
+                   {"return_frequency": "monthly", "risk_free_conversion": "simple", "min_periods": 12})
         ex = [(0.02 if i % 2 == 0 else 0.0) - 0.001 for i in range(24)]
         mean = sum(ex) / 24
         sd = math.sqrt(sum((x - mean) ** 2 for x in ex) / 23)
@@ -92,3 +123,26 @@ class SharpeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompoundRiskFreeTests(unittest.TestCase):
+    def test_compound_daily(self):
+        # Prices alternate +1% / -0.5% daily; T-bill flat 3% -> per-day rf = 1.03^(1/252) - 1.
+        dates, px, p = [], [], 100.0
+        from datetime import date, timedelta
+        d0 = date(2020, 1, 1)
+        for i in range(41):
+            dates.append((d0 + timedelta(days=i)).isoformat())
+            px.append(p)
+            p *= 1.01 if i % 2 == 0 else 0.995
+        rf = [("2000-01-01", 3.0)]
+        r = sharpe({"dates": dates, "adjclose": px}, rf,
+                   {"return_frequency": "daily", "risk_free_conversion": "compound", "min_periods": 12})
+        rfd = 1.03 ** (1 / 252) - 1
+        ex = [px[i + 1] / px[i] - 1 - rfd for i in range(40)]
+        mean = sum(ex) / 40
+        sd = math.sqrt(sum((x - mean) ** 2 for x in ex) / 39)
+        self.assertAlmostEqual(r["sharpe"], mean / sd * math.sqrt(252), places=9)
+        simple = sharpe({"dates": dates, "adjclose": px}, rf,
+                        {"return_frequency": "daily", "risk_free_conversion": "simple", "min_periods": 12})
+        self.assertNotAlmostEqual(r["sharpe"], simple["sharpe"], places=9)

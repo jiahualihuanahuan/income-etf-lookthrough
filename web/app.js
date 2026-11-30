@@ -51,20 +51,23 @@ function renderDiv(sec, L) {
   const rows = L.rows.filter(matches).filter((r) => !hideGaps || (r.other || 0) + (r.unresolved || 0) < gf);
   const un = (L.unranked || []).filter(matches);
   sec.innerHTML = `<h2>${esc(L.title)}</h2>
-  <p class="hint">Effective number of holdings = 1 / HHI of final look-through security weights (higher = more diversified).
-  “Gap” = share of NAV that is Other/undisclosed or unresolved sub-funds — a big gap or a “partial” badge means the number is not comparable.<br>
+  <p class="hint">Effective number of stocks = 1 / HHI of the final look-through <b>stock</b> weights, re-normalized over disclosed stocks (higher = more diversified).
+  “Gap” = Other/undisclosed + unresolved sub-funds. “Non-stock” = bonds, preferreds and other non-equity securities, plus unclassified ones — all excluded from the HHI.
+  A big gap or a “partial” badge means the number is not comparable.<br>
   <label><input type="checkbox" id="hidegaps" ${hideGaps ? "checked" : ""}> Hide funds with gap ≥ ${pct(gf, 0)}</label> · ${rows.length} shown</p>
-  <div class="scroll"><table><thead><tr><th class="num">#</th><th>Fund</th><th class="num">Eff. N</th><th class="num">Securities</th><th class="num">Gap</th></tr></thead><tbody>
+  <div class="scroll"><table><thead><tr><th class="num">#</th><th>Fund</th><th class="num">Eff. N</th><th class="num">Stocks</th><th class="num">Gap</th><th class="num">Non-stock</th></tr></thead><tbody>
   ${rows.map((r) => {
     const gap = (r.other || 0) + (r.unresolved || 0);
+    const ns = (r.nonStockShare || 0) + (r.unclassifiedShare || 0);
     return `<tr class="row" data-t="${esc(r.ticker)}"><td class="num muted">${L.rows.indexOf(r) + 1}</td>
     <td><span class="tk">${esc(r.ticker)}</span>${holdingsBadge(r)}<span class="nm">${esc(r.name)}</span></td>
-    <td class="num"><b>${r.effectiveN.toFixed(1)}</b></td><td class="num">${r.securityCount}</td>
-    <td class="num ${gap > 0.1 ? "" : "muted"}" style="${gap > 0.1 ? "color:var(--unres)" : ""}">${pct(gap)}</td></tr>`;
+    <td class="num"><b>${r.effectiveN.toFixed(1)}</b></td><td class="num">${r.stockCount}</td>
+    <td class="num ${gap > 0.1 ? "" : "muted"}" style="${gap > 0.1 ? "color:var(--unres)" : ""}">${pct(gap)}</td>
+    <td class="num ${ns > 0.1 ? "" : "muted"}" title="non-stock ${pct(r.nonStockShare || 0)} · unclassified ${pct(r.unclassifiedShare || 0)}">${pct(ns)}</td></tr>`;
   }).join("")}
   </tbody></table>
-  ${un.length ? `<p class="sub-h">Not ranked — no holdings data (${un.length})</p><table><tbody>${un.map((r) =>
-    `<tr class="row" data-t="${esc(r.ticker)}"><td><span class="tk">${esc(r.ticker)}</span><span class="nm">${esc(r.name)}</span></td><td class="num muted">${esc(r.issuer)}</td></tr>`).join("")}</tbody></table>` : ""}
+  ${un.length ? `<p class="sub-h">Not ranked (${un.length})</p><table><tbody>${un.map((r) =>
+    `<tr class="row" data-t="${esc(r.ticker)}"><td><span class="tk">${esc(r.ticker)}</span><span class="nm">${esc(r.name)}</span></td><td class="muted">${esc(r.unrankedReason)}</td></tr>`).join("")}</tbody></table>` : ""}
   </div>`;
 }
 
@@ -147,8 +150,10 @@ function renderDetail(d) {
   el.innerHTML = `<div class="detail">
     <h2>${esc(lt.ticker)}</h2><p class="muted">${esc(lt.name)}${s.issuer ? " · " + esc(s.issuer) : ""}${s.aum ? " · AUM " + money(s.aum) + " USD" : ""}</p>${offList}
     <div class="cards">
-      <div class="card"><div class="k">Effective # of holdings</div><div class="v">${lt.effectiveN ? lt.effectiveN.toFixed(1) : "–"}</div></div>
-      <div class="card"><div class="k">Individual securities</div><div class="v">${lt.securityCount.toLocaleString()}</div></div>
+      <div class="card"><div class="k">Effective # of stocks</div><div class="v">${lt.effectiveN ? lt.effectiveN.toFixed(1) : "–"}</div></div>
+      <div class="card"><div class="k">Stocks</div><div class="v">${lt.stockCount.toLocaleString()} <span class="muted" style="font-size:12px">${pct(lt.stockShare)}</span></div></div>
+      <div class="card"><div class="k">Non-stock securities</div><div class="v">${pct(lt.nonStockShare)}</div></div>
+      <div class="card"><div class="k">Unclassified securities</div><div class="v">${pct(lt.unclassifiedShare)}</div></div>
       <div class="card"><div class="k">Other / undisclosed</div><div class="v">${pct(b.other || 0)}</div></div>
       <div class="card"><div class="k">Unresolved sub-funds</div><div class="v" style="${(b.unresolved || 0) > 0.005 ? "color:var(--unres)" : ""}">${pct(b.unresolved || 0)}</div></div>
       <div class="card"><div class="k">Look-through layers</div><div class="v">${used.length} fund${used.length === 1 ? "" : "s"}</div></div>
@@ -165,7 +170,7 @@ function renderDetail(d) {
       ${sec.slice(0, leafLimit).map((l, i) => `<tr><td class="num muted">${i + 1}</td>
         <td>${l.bucket !== "security" ? `<span class="pill b-${l.bucket}">${l.bucket}</span> ` : ""}<span class="tk">${esc(l.key.startsWith("NAME:") || l.bucket !== "security" ? "" : l.key)}</span> ${esc(l.name)}
         ${l.paths > 1 || (l.via[0] && l.via[0].path.includes(">")) ? `<div class="via">via ${esc(l.via.slice(0, 4).map((v) => `${v.path} ${pct(v.weight, 2)}`).join(" · "))}${l.paths > 4 ? ` · +${l.paths - 4} more` : ""}</div>` : ""}</td>
-        <td class="muted">${esc(l.sector)}</td><td class="num">${pct(l.weight, 2)}</td></tr>`).join("")}
+        <td class="muted">${esc(l.sector)}${l.bucket === "security" && l.asset !== "stock" ? ` <span class="badge">${esc(l.asset)}</span>` : ""}</td><td class="num">${pct(l.weight, 2)}</td></tr>`).join("")}
       </tbody></table>
       ${sec.length > leafLimit ? `<div class="more"><button class="link" id="more">Show ${Math.min(sec.length - leafLimit, 200)} more of ${sec.length}</button></div>` : ""}
     </div>

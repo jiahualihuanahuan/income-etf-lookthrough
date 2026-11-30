@@ -109,3 +109,38 @@ def classify(name: str, ticker: str = "", asset_class: str = "", sector: str = "
     if (ticker or "").upper() in {"CASH", "USD", "CAD", "OPTIONS"}:
         return "derivative" if ticker.upper() == "OPTIONS" else "cash"
     return "security"
+
+
+@lru_cache(maxsize=1)
+def _asset_rules():
+    a = load_config()["asset_class"]
+    comp = lambda xs: [re.compile(x, re.I) for x in xs]  # noqa: E731
+    return (comp(a["stock_classes"]), comp(a["non_stock_classes"]), comp(a["non_stock_name_patterns"]),
+            {x.lower() for x in a["fund_level_stock"]}, {x.lower() for x in a["fund_level_non_stock"]})
+
+
+def asset_of(name: str, asset_class: str = "", has_coupon_or_maturity: bool = False,
+             fund_asset_classes: str = "") -> tuple[str, str]:
+    """Classify a security as 'stock', 'nonstock' or 'unclassified' and say why.
+
+    Order (config [asset_class]): issuer column -> coupon/maturity -> name pattern -> holding fund's
+    overall asset class (only when it is a single class). Never defaults to 'stock'."""
+    stock_c, non_c, non_name, fund_stock, fund_non = _asset_rules()
+    ac = (asset_class or "").strip()
+    if ac:
+        if any(p.search(ac) for p in non_c):
+            return "nonstock", "issuer asset class"
+        if any(p.search(ac) for p in stock_c):
+            return "stock", "issuer asset class"
+    if has_coupon_or_maturity:
+        return "nonstock", "coupon/maturity"
+    if any(p.search(name or "") for p in non_name):
+        return "nonstock", "name pattern"
+    classes = {c.strip().lower() for c in (fund_asset_classes or "").split("|") if c.strip()}
+    if len(classes) == 1:
+        c = next(iter(classes))
+        if c in fund_stock:
+            return "stock", "fund asset class"
+        if c in fund_non:
+            return "nonstock", "fund asset class"
+    return "unclassified", "no asset class"

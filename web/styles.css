@@ -15,20 +15,20 @@ h1 { margin: 0; font-size: 20px; }
 .tabs button { border: 1px solid var(--line); background: var(--card); padding: 8px 14px; border-radius: 8px 8px 0 0; cursor: pointer; font-weight: 600; }
 .tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
 
-.lists { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 14px 20px; }
+.lists { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr); gap: 14px; padding: 14px 20px; }
 .list { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; max-height: calc(100vh - 150px); }
 .list h2 { margin: 0; font-size: 15px; padding: 12px 14px 4px; }
 .list .hint { margin: 0; padding: 0 14px 10px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); }
 .list .scroll { overflow: auto; }
 .pending { margin: 18px 14px; padding: 14px; border: 1px dashed var(--other); border-radius: 8px; color: #7a4d0b; background: #fff8eb; }
 table { width: 100%; border-collapse: collapse; }
-th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th, td { padding: 6px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 th { position: sticky; top: 0; background: #fafbfc; font-size: 12px; color: var(--muted); font-weight: 600; z-index: 1; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 tr.row { cursor: pointer; }
 tr.row:hover { background: #f0f4ff; }
 .tk { font-weight: 700; }
-.nm { color: var(--muted); font-size: 12px; display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nm { color: var(--muted); font-size: 12px; display: block; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; background: #eef2f6; color: var(--muted); margin-left: 4px; }
 .badge.warn { background: #fff1e6; color: var(--unres); }
 .badge.ok { background: #e8f5ee; color: var(--sec); }

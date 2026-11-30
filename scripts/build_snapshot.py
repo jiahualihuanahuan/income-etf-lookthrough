@@ -8,8 +8,8 @@ Inputs (all read-only, none committed to git):
   --fund-list CSV    one or more fund lists (Cboe screener CSV) used to recognise sub-funds
                      by ticker or by exact (normalized) name
 
-Per fund the importer keeps ONE source: complete holdings beat top-N lists, then the newest
-as-of date wins. Every fund records issuer, source URL, as-of date and scope so the UI can show
+Per fund the importer keeps ONE source: a source that names its positions beats one that is
+mostly an "Other holdings" lump, complete holdings beat top-N lists, then the newest as-of wins. Every fund records issuer, source URL, as-of date and scope so the UI can show
 where the numbers came from.
 
 Weights are stored as fractions of NAV (0.05 = 5%). Negative weights (borrowing, written
@@ -27,9 +27,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app.config import data_dir, load_config  # noqa: E402
+from app.config import data_dir, data_path, load_config  # noqa: E402
 from app.lookthrough import looks_like_fund  # noqa: E402
-from app.normalize import aliases, classify, name_key, name_overrides, norm_name, split_ticker  # noqa: E402
+from app.normalize import asset_of, aliases, classify, name_key, name_overrides, norm_name, split_ticker  # noqa: E402
 
 csv.field_size_limit(10**9)
 
@@ -126,6 +126,8 @@ def iter_issuer_rows(issuer_dir: Path, report: dict):
                     "sector": (r.get("sector") or r.get("gics_sector") or r.get("segment") or "").strip(),
                     "country": (r.get("country") or r.get("location") or "").strip(),
                     "asset_class": (r.get("asset_class") or r.get("security_type") or "").strip(),
+                    "coupon_or_maturity": bool((r.get("coupon") or "").strip() not in ("", "0", "0.0")
+                                               or (r.get("maturity_date") or r.get("maturity") or "").strip()),
                     "as_of": parse_date(r.get("as_of", "")),
                     "scope": (r.get("scope") or r.get("list_type") or r.get("holdings_type") or "").strip(),
                     "source_url": (r.get("source_url") or "").strip(),
@@ -138,6 +140,9 @@ def main() -> None:
     ap.add_argument("--curated", type=Path, action="append", default=[])
     ap.add_argument("--fund-list", type=Path, action="append", default=[])
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--overview", type=Path, default=None,
+                    help="Cboe fund_overview.csv (asset_classes per fund, for the stock/non-stock fallback); "
+                         "default: [sources].fund_overview_csv in DATA_DIR")
     args = ap.parse_args()
 
     report: dict = {"skipped_issuers": {}, "underlying": {}, "wrapper_trimmed": []}
@@ -146,6 +151,18 @@ def main() -> None:
     complete_issuers = set(icfg.get("complete_issuers", []))
     wrap = icfg.get("wrapper", {})
     fund_tickers, fund_by_label = read_fund_lists(args.fund_list)
+    # Fund-level asset classes ("Equity", "Fixed Income", "Equity|Fixed Income", ...) per fund ticker.
+    fund_assets: dict[str, str] = {}
+    ov = args.overview or data_path("fund_overview_csv")
+    if ov and ov.exists():
+        with open(ov, newline="", encoding="utf-8", errors="replace") as fh:
+            for r in csv.DictReader(fh):
+                t, _ = split_ticker(r.get("ticker", ""))
+                if t:
+                    fund_assets[t] = r.get("asset_classes", "")
+    else:
+        print(f"warning: no fund overview at {ov}; fund-level asset-class fallback disabled")
+    asset_why: Counter = Counter()
 
     # ---- 1. collect candidate holdings per fund, per source ---------------------------------
     cands: dict[str, list[dict]] = defaultdict(list)
@@ -196,10 +213,18 @@ def main() -> None:
             return False
         return bool(FULL_HINTS.search(scope)) or b["issuer"] in complete_issuers
 
+    def mostly_other(b) -> bool:
+        """True when >= 50% of the weight is an "Other holdings" lump (e.g. a crawl that could not
+        match tickers). Such a copy loses to any source that names the positions."""
+        tot = sum(abs(r["weight"]) for r in b["rows"]) or 1.0
+        oth = sum(abs(r["weight"]) for r in b["rows"]
+                  if classify(r["name"], r["raw_ticker"], r.get("asset_class", ""), r.get("sector", "")) == "other")
+        return oth / tot >= 0.5
+
     def rank(b):
-        # complete beats top-N, then the fund's own file beats a copy inside another fund's file,
-        # then newest as-of, then more rows.
-        return (is_full(b), b.get("own", True), b["asOf"] or "", len(b["rows"]))
+        # names its positions beats an "Other" lump, complete beats top-N, the fund's own file beats a
+        # copy inside another fund's file, then newest as-of, then more rows.
+        return (not mostly_other(b), is_full(b), b.get("own", True), b["asOf"] or "", len(b["rows"]))
 
     chosen = {f: max(bs, key=rank) for f, bs in cands.items()}
 
@@ -313,6 +338,11 @@ def main() -> None:
                 "key": k, "name": r["name"] or r["raw_ticker"], "weight": r["weight"], "kind": kind,
                 "sector": r.get("sector", ""), "country": r.get("country", ""), "resolved_by": how,
             }
+            if kind == "security":
+                asset, why = asset_of(r["name"], r.get("asset_class", ""), r.get("coupon_or_maturity", False),
+                                      fund_assets.get(fund, ""))
+                merged[k]["asset"], merged[k]["asset_by"] = asset, why
+                asset_why[(asset, why)] += 1
         holdings = sorted(merged.values(), key=lambda h: -h["weight"])
         sec_sum = sum(h["weight"] for h in holdings if h["kind"] == "security")
         wrappers = [h for h in holdings if h["key"] in known_funds and h["key"] != fund
@@ -339,6 +369,7 @@ def main() -> None:
     out.write_text(json.dumps(payload, separators=(",", ":")))
     print(f"wrote {out}: {len(out_funds)} funds")
     print("holding resolution:", dict(how_count))
+    print("asset class (security rows):", {f"{a} via {w}": n for (a, w), n in sorted(asset_why.items())})
     for k, v in report["skipped_issuers"].items():
         print(f"skipped issuer {k}: {v}")
     for line in report["wrapper_trimmed"]:

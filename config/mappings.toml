@@ -44,10 +44,14 @@ descending = true
 
 [rankings.diversification]
 title = "Ranked by diversification"
-# effective_n = 1 / HHI of the final look-through security weights
-# (higher = more diversified). Weights are re-normalized over the disclosed
-# individual securities; cash, derivatives, Other/undisclosed and unresolved
-# sub-funds are excluded from the HHI and shown next to it instead.
+# effective_n = 1 / HHI of the final look-through STOCK weights (decided by
+# Jenny 2026-11-30: stocks only). Weights are re-normalized over the disclosed
+# stocks. Everything else is excluded from the HHI and shown next to it:
+#   gap        = Other/undisclosed + unresolved sub-funds
+#   non-stock  = bonds, preferreds, commodities, other non-equity securities
+#   unclassified = securities whose asset class could not be determined
+#                  (never assumed to be stocks)
+# How a holding is classified as stock / non-stock: see [asset_class] below.
 metric = "effective_n"
 descending = true
 # The list shows every fund with holdings. The UI offers an optional "hide
@@ -61,9 +65,8 @@ metric = "sharpe"
 # Lookback: "inception" = each fund's full available price history.
 lookback = "inception"
 # Return frequency used for the Sharpe calculation: "daily", "weekly" or
-# "monthly". NOT DECIDED YET — while this is "" the Sharpe list shows a
-# "parameters not chosen" state instead of a ranking.
-return_frequency = ""
+# "monthly". If blank, the Sharpe list shows a "parameters not chosen" state.
+return_frequency = "daily"   # decided by Jenny 2026-11-30
 # Risk-free rate: Bank of Canada Valet series, time-varying (each return
 # period uses the yield observed on/before that period's start).
 risk_free_series = "TB.CDN.90D.MID"   # Treasury bills, 3-month, daily, from 2001-01-02
@@ -74,9 +77,7 @@ price_source = "Yahoo Finance adjusted close (distributions reinvested)"
 # How the annual T-bill yield becomes a per-period rate:
 #   "simple"   = yield / periods-per-year
 #   "compound" = (1 + yield)^(1/periods-per-year) - 1
-# The two differ by well under 0.01 in Sharpe. Set to "simple" by the builder
-# — please confirm.
-risk_free_conversion = "simple"
+risk_free_conversion = "compound"   # decided by Jenny 2026-11-30
 # Minimum number of return periods before a Sharpe is shown at all.
 min_periods = 12
 
@@ -113,6 +114,33 @@ derivative_asset_classes = ["derivatives", "forwards", "futures", "options", "sw
 # the diversification HHI. Tickers in the Cboe list always count as funds.
 fund_name_patterns = ["\\betfs?\\b", "\\bishares\\b", "\\bspdr\\b", "\\bucits\\b",
                       "\\bmutual fund\\b", "\\bfund\\b.*\\bseries\\b", "\\bpooled fund\\b"]
+
+# -----------------------------------------------------------------------------
+# Stock vs non-stock (used by the stocks-only diversification metric).
+# The importer decides each holding's asset class in this order, first hit wins:
+#   1. the issuer's own asset-class / security-type column (regexes below)
+#   2. a coupon or maturity value on the row -> non-stock
+#   3. the holding name matches a non_stock_name_patterns entry -> non-stock
+#   4. fallback from the holding FUND's overall asset class (Cboe fund
+#      overview "asset_classes"): fund_level_stock -> stock,
+#      fund_level_non_stock -> non-stock; anything else (mixed) -> unclassified
+# Unclassified holdings are never counted as stocks.
+# -----------------------------------------------------------------------------
+[asset_class]
+stock_classes = ["^equity$", "^equities$", "common stock", "foreign stock", "^eq\\.", "^adr$", "^reit$",
+                 "income trust units"]
+non_stock_classes = ["fixed income", "^bond", "^fi\\.", "treasury", "\\bnotes?\\b", "commodity",
+                     "^other$", "exchange traded fund", "preferred"]
+# Preferred shares are counted as NON-stock (fixed-income-like): see "preferred"
+# above and the preferred/pfd/pref name patterns below. Remove those entries
+# to count preferreds as stocks.
+non_stock_name_patterns = [
+  "\\d+(\\.\\d+)?\\s?%", "\\b(bonds?|notes?|debentures?|frn|mtn|t-bills?|treasury|strips?|mortgage|mbs|clo)\\b",
+  "\\bdue \\d{4}\\b", "\\b\\d{1,2}/\\d{1,2}/\\d{2,4}\\b", "\\b(19|20)\\d{2}-\\d{2}-\\d{2}\\b",
+  "\\bpreferred (shares?|stock|units?|securities)\\b", "\\bpfd\\b", "\\bprefs?\\b", "\\bbullion\\b", "\\bgold bars?\\b",
+]
+fund_level_stock = ["Equity"]
+fund_level_non_stock = ["Fixed Income", "Commodity", "Cryptocurrencies", "Currencies"]
 
 # -----------------------------------------------------------------------------
 # Ticker normalization

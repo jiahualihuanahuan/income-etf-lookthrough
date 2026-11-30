@@ -60,9 +60,10 @@ scripts/refresh.sh
 `scripts/build_snapshot.py` reads every `<issuer>/holdings.csv` from the earlier issuer crawl, plus
 the optional curated covered-call `holdings.json`. It keeps one source per fund, chosen in this order:
 
-1. complete holdings beat top-N lists;
-2. the fund's own file beats a copy found inside another fund's file;
-3. the newer as-of date wins.
+1. a source that names its positions beats one that is mostly (≥ 50%) an "Other holdings" lump;
+2. complete holdings beat top-N lists;
+3. the fund's own file beats a copy found inside another fund's file;
+4. the newer as-of date wins.
 
 It then:
 

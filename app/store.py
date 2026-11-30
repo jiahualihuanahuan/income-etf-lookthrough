@@ -116,7 +116,9 @@ class Store:
             if lt:
                 b = lt["buckets"]
                 s.update({
-                    "effectiveN": lt["effectiveN"], "securityCount": lt["securityCount"],
+                    "effectiveN": lt["effectiveN"], "securityCount": lt["securityCount"], "stockCount": lt["stockCount"],
+                    "stockShare": lt["stockShare"], "nonStockShare": lt["nonStockShare"],
+                    "unclassifiedShare": lt["unclassifiedShare"],
                     "security": b.get("security", 0.0), "other": b.get("other", 0.0),
                     "unresolved": b.get("unresolved", 0.0), "cash": b.get("cash", 0.0),
                     "derivative": b.get("derivative", 0.0), "allComplete": lt["allComplete"],
@@ -153,7 +155,19 @@ class Store:
             out["diversification"] = {"title": dv["title"], "state": "pending", "reason": "Diversification metric not chosen yet."}
         else:
             ranked = sorted([r for r in rows if r.get("effectiveN")], key=lambda r: -r["effectiveN"])
-            no = [r for r in rows if not r.get("effectiveN")]
+            no = []
+            for r in rows:
+                if r.get("effectiveN"):
+                    continue
+                if not r["hasHoldings"]:
+                    why = "no holdings data"
+                elif r.get("unclassifiedShare", 0) > 0.005:
+                    why = "no stocks identified (some securities have no asset class)"
+                elif r.get("nonStockShare", 0) > 0:
+                    why = "holds no stocks after look-through"
+                else:
+                    why = "no disclosed securities after look-through"
+                no.append({**r, "unrankedReason": why})
             out["diversification"] = {"title": dv["title"], "state": "ok", "rows": ranked, "unranked": no,
                                       "gapFilter": dv.get("gap_filter")}
 

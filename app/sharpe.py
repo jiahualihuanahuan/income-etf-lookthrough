@@ -11,7 +11,8 @@ Method (parameters from [rankings.performance] in config/mappings.toml):
      ISO week / monthly = last close of each month).
   2. Period return r_t = P_t / P_{t-1} - 1.
   3. Risk-free for that period = T-bill yield observed on/before the period start, converted to
-     the period with risk_free_conversion ("simple": yield / periods-per-year).
+     the period with risk_free_conversion: "compound" = (1 + yield)^(1/periods-per-year) - 1
+     (Jenny's choice), or "simple" = yield / periods-per-year.
   4. Sharpe = mean(r - rf) / stdev(r - rf) * sqrt(periods-per-year), sample stdev.
 
 Lookback "inception" = from the first price Yahoo has. If that is before the T-bill series starts,
@@ -55,7 +56,9 @@ def sharpe(prices: dict, rf: list[tuple[str, float]], params: dict) -> dict:
     if not rf:
         return {"error": "risk-free series not downloaded (run scripts/fetch_riskfree.py)"}
     ppy = PERIODS_PER_YEAR[freq]
-    conv = params.get("risk_free_conversion", "simple")
+    conv = params.get("risk_free_conversion", "")
+    if conv not in ("simple", "compound"):
+        return {"error": "risk_free_conversion not chosen"}
     pts = _sample(prices.get("dates", []), prices.get("adjclose", []), freq)
     note = ""
     rf_start = rf[0][0]
@@ -69,7 +72,7 @@ def sharpe(prices: dict, rf: list[tuple[str, float]], params: dict) -> dict:
     for (d0, p0), (_, p1) in zip(pts, pts[1:]):
         i = bisect.bisect_right(rf_dates, d0) - 1
         y = rf[max(i, 0)][1] / 100.0
-        rfp = y / ppy if conv == "simple" else (1 + y) ** (1 / ppy) - 1
+        rfp = (1 + y) ** (1 / ppy) - 1 if conv == "compound" else y / ppy
         excess.append(p1 / p0 - 1 - rfp)
     n = len(excess)
     mean = sum(excess) / n
