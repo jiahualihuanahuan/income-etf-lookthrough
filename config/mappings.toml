@@ -14,9 +14,12 @@
 cboe_list_glob = "cboe-screener/*.csv"
 # Normalized holdings snapshot written by scripts/build_snapshot.py.
 holdings_snapshot = "holdings.json"
-# Every CAD-listed ETF (ticker, name, issuer, asset classes, inception), written
-# by the refresh job (refresh/cboe.py). Used to recognise sub-funds, pick their
-# issuer adapter, fill inception dates and the fund-level asset-class fallback.
+# Every Canadian-listed ETF share class (ticker, name, issuer, asset classes,
+# inception, trading/base currency, native AUM, AUM as-of), written by the
+# refresh job (refresh/cboe.py). Used to recognise sub-funds, pick their issuer
+# adapter, fill inception dates, the fund-level asset-class fallback, and CAD
+# AUM for FX conversion. A thin aum_usd-only file from an older refresh is still
+# accepted by the loader.
 fund_overview_csv = "cboe-overview/fund_overview.csv"
 # Daily price histories (Yahoo adjusted close) cached by scripts/fetch_prices.py.
 prices_dir = "prices"
@@ -394,12 +397,19 @@ screener_page = "/canada/en/etf-screener"
 # The list the app ranks = https://etfmarket.cboe.com/canada/en/etf-screener?c=CAD&fi_s=11
 # (options strategies, CAD listings; ju=39 = Canada, pt = ETF share classes).
 list_filter = "c=CAD&fi_s=11&ju=39&pt=ETF,PTF"
-# Every CAD-listed ETF, used to recognise sub-funds and their issuers.
-universe_filter = "c=CAD&ju=39&pt=ETF,PTF"
+# Every Canadian-listed ETF share class (CAD and USD, e.g. BEPR.U). Same filter
+# as the richer fund-overview crawl: do not add c=CAD here or USD classes drop
+# out of the overview and land in extra_missing_overview.
+universe_filter = "ju=39&pt=ETF,PTF"
 list_file_prefix = "cboe-canada-etf-screener-options-strategies"
 keep_list_files = 4
 min_list_size = 50      # a smaller list is treated as a failed pull (previous file kept)
-delay_s = 1.0
+delay_s = 1.0           # seconds between search_v2 list requests
+detail_delay_s = 0.3    # seconds between per-fund data-api (funds.json + daily.json) fetches
+# If fewer per-fund details arrive than this floor (and than this fraction of the
+# universe), keep the previous overview rather than writing a thin search-only file.
+min_overview_details = 50
+min_overview_details_frac = 0.5
 # Headless Chromium announces itself as "HeadlessChrome", which the WAF refuses; use a normal desktop string.
 browser_user_agent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 

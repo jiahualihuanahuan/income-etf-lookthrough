@@ -43,10 +43,25 @@ def _pick(row: dict, candidates: list[str]) -> str:
 def load_overview_funds() -> dict[str, dict]:
     """ticker -> name, issuer, inception, currency, aum (USD), aum_cad, aum_as_of.
 
-    USD AUM is taken only from an aum_usd column, or from aum when the trading (else
-    base) currency is USD. CAD AUM is taken from aum_cad, or from aum when the currency
-    is CAD. This loader never converts; Store._reload converts a CAD-only AUM to USD
-    with the Bank of Canada FXUSDCAD rate when the cache is available.
+    How AUM columns are read (today's rule; keep this when both figures exist):
+
+      * Published USD AUM comes from an `aum_usd` / `usd_aum` column, or from `aum`
+        when the trading (else base) currency is USD.
+      * CAD AUM comes from an `aum_cad` / `cad_aum` column, or from `aum` when the
+        currency is CAD.
+      * This loader never converts. Store._reload converts a CAD-only AUM to USD
+        at Bank of Canada FXUSDCAD when the cache is available.
+      * If a published USD AUM and a CAD AUM are both present, the published USD
+        figure is used for ranking and the CAD figure is kept on the row for display.
+        FX conversion does not run (it would replace a figure Cboe already published
+        in USD).
+      * If a row has no CAD AUM (the thin overview an older refresh wrote: `aum_usd`
+        only, empty `aum_cad` / `aum_as_of`), behaviour is unchanged: use the
+        published USD AUM, do not convert, leave as-of blank.
+
+    The weekly refresh writes the richer shape (`aum` + `trading_currency` +
+    `nav_aum_as_of`) so CAD-only extra funds can be converted. A thin file already
+    on disk remains valid until the next successful Cboe overview step.
     """
     p = data_path("fund_overview_csv")
     out: dict[str, dict] = {}
@@ -228,6 +243,9 @@ class Store:
                 s["sharpe"] = {"error": "no price history cached"}
             # CAD-only AUM -> USD at the BoC FXUSDCAD rate on the AUM as-of date
             # (or the nearest earlier observation). Never invent a rate or a date.
+            # Today's rule: if a published USD AUM is already on the row, leave it
+            # (do not convert the CAD figure on top of it). Thin rows with no CAD
+            # AUM also stay as they are.
             if s.get("aum") is None and s.get("aum_cad") is not None:
                 conv = cad_to_usd(s["aum_cad"], s.get("aum_as_of") or "", fx_obs, fx_series)
                 if "aum" in conv:

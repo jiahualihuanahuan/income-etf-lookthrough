@@ -10,7 +10,7 @@ The main page has three lists, side by side on a wide screen and as tabs on a na
 
 | List | Metric | Source |
 |---|---|---|
-| **AUM** | AUM in USD. Screener figures are already in USD. A CAD-only AUM (from the Cboe fund overview, typically an extra fund) is converted at the Bank of Canada `FXUSDCAD` rate on the AUM as-of date, or the nearest earlier observation; converted rows are marked **FX**. Mixed-currency share classes are summed after conversion. If the rate cannot be fetched, the fund stays unranked. | Cboe Canada screener export; overview AUM + Bank of Canada Valet `FXUSDCAD` |
+| **AUM** | AUM in USD. Screener figures are already in USD. A CAD-only AUM (from the Cboe fund overview, typically an extra fund) is converted at the Bank of Canada `FXUSDCAD` rate on the AUM as-of date, or the nearest earlier observation; converted rows are marked **FX**. If a published USD AUM and a CAD AUM are both present, the published USD figure is used for ranking and the CAD figure is kept on the row (no conversion on top of a figure Cboe already published in USD). A thin overview row that has only `aum_usd` (no CAD AUM or as-of) is used as-is. Mixed-currency share classes are summed after conversion. If the rate cannot be fetched, the fund stays unranked. | Cboe Canada screener export; overview AUM + Bank of Canada Valet `FXUSDCAD` |
 | **Diversification** | Effective number of **stocks** = 1 / HHI of the final look-through stock weights (higher = more diversified), re-normalized over the disclosed stocks. Excluded from the HHI and shown next to it: the **gap** (Other/undisclosed + unresolved sub-funds) and **non-stock** (bonds, preferreds, commodities and other non-equity securities, plus *unclassified* securities whose asset class is unknown; those are never assumed to be stocks). Funds that hold no stocks are listed as "Not ranked" with the reason. | Holdings snapshot; the stock/non-stock rules are in `[asset_class]` |
 | **Sharpe** | Sharpe ratio since the **Cboe inception date**, on **daily** total returns with distributions reinvested, less the Canadian 3-month T-bill (time-varying, compound per-day rate). Yahoo prices before inception are discarded, so years are measured from that date. If no Cboe inception is published, the window starts at the first Yahoo price (never guessed). Each row shows inception and years of history; funds under 3 years are badged "short". | Yahoo Finance adjusted close; Cboe inception; Bank of Canada Valet `TB.CDN.90D.MID` |
 
@@ -108,11 +108,20 @@ shows the active schedule and the next run; `python -m refresh.scheduler --print
 
 1. **Cboe Canada lists** (`refresh/cboe.py`). Opens the public screener page in headless Chromium
    once (the site's API sits behind an AWS WAF that only answers a browser) and calls its own
-   `search-api/search_v2` endpoint, about 10 requests, 1 s apart:
+   `search-api/search_v2` endpoint, then the per-fund `data-api`:
    - the options-strategies list the app ranks (`c=CAD&fi_s=11&ju=39&pt=ETF,PTF`) →
      `data/cboe-screener/cboe-canada-etf-screener-options-strategies-<date>.csv` (newest 4 kept);
-   - every CAD-listed ETF with issuer, asset class and inception → `data/cboe-overview/fund_overview.csv`.
-   A failed or suspiciously short pull (< `min_list_size`) keeps the previous files.
+   - every Canadian-listed ETF share class (`ju=39&pt=ETF,PTF`, including USD classes such as
+     BEPR.U) plus `data-api/funds/{ticker}.json` and `data-api/funds/{ticker}/daily.json` for
+     native AUM, trading currency and the AUM as-of date → `data/cboe-overview/fund_overview.csv`.
+     Search `CAD:aum` (requested as `CAD$3axaum`) and `usd_aum` are used only when the daily
+     snapshot is missing, so a thin older file remains valid and a successful refresh keeps the
+     richer columns (`aum`, `trading_currency`, `nav_aum_as_of`, inception, every share class).
+     Tickers already in the previous overview are not dropped if one pull misses them. If too
+     few per-fund details arrive, the previous overview is kept.
+   A failed or suspiciously short list pull (< `min_list_size`) keeps the previous files.
+   To refresh only this step (no issuer crawl): `docker compose run --rm refresh python -m refresh.pipeline --cboe-only`
+   (or `python -m refresh.cboe`).
 2. **Issuer holdings** (`refresh/adapters.py`), fund by fund, from each issuer's own public site.
    The Cboe "provider" picks the adapter (`[refresh.issuer_adapters]`). Sub-funds found in a fund's
    holdings (a Canadian ETF in the Cboe universe, e.g. HHIS → LLHE, ZWB → ZEB, XSP → IVV block) are
@@ -144,6 +153,7 @@ Useful variants:
 
 ```bash
 docker compose run --rm refresh python -m refresh.pipeline --skip-cboe          # keep the current Cboe list
+docker compose run --rm refresh python -m refresh.pipeline --cboe-only          # list + overview only; no issuer crawl
 docker compose run --rm refresh python -m refresh.pipeline --only ZWC,HMAX      # a few funds (+ sub-funds)
 docker compose run --rm refresh python -m refresh.pipeline --adapters bmo,ci    # one or two issuers
 ```
@@ -179,7 +189,7 @@ log says "add it under [refresh.source_keys…]".
 | Path | What | Written by |
 |---|---|---|
 | `data/cboe-screener/*.csv` | Cboe options-strategies list; the newest file wins | refresh step 1 |
-| `data/cboe-overview/fund_overview.csv` | every CAD-listed ETF: name, issuer, asset classes, inception | refresh step 1 |
+| `data/cboe-overview/fund_overview.csv` | every Canadian-listed ETF share class: name, issuer, asset classes, inception, currencies, native AUM, AUM as-of | refresh step 1 |
 | `data/holdings-cache/<T>.json` | last good holdings per fund, as published | refresh step 2 |
 | `data/issuers/<adapter>/holdings.csv` | the cache in the importer's input format | refresh step 3 |
 | `data/holdings.json` | normalized holdings snapshot the app reads | `scripts/build_snapshot.py` |
@@ -276,5 +286,8 @@ covered-call crawlers.
   is used instead. The Bank of Canada T-bill series starts on 2001-01-02, so a still-older window
   is cut to that date, and the UI says so.
 - CAD-only AUM is converted at the Bank of Canada `FXUSDCAD` rate (CAD per 1 USD) on the AUM
-  as-of date or the nearest earlier observation. The rate is never hardcoded. If the series has
-  not been fetched or no observation exists on or before that date, the fund stays unranked.
+  as-of date or the nearest earlier observation. The rate is never hardcoded. If a published
+  USD AUM and a CAD AUM are both present, the published USD figure is used for ranking (the
+  CAD figure stays on the row; it is not converted on top of the published USD). A thin
+  overview row with only `aum_usd` is used as-is. If the series has not been fetched or no
+  observation exists on or before that date, the fund stays unranked.

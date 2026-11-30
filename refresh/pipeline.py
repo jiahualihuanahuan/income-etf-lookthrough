@@ -381,7 +381,7 @@ def reload_app(log) -> dict:
 
 
 # ------------------------------------------------------------------------------ main
-def run(skip_cboe=False, only=None, adapters=None, do_reload=True, prices=True) -> dict:
+def run(skip_cboe=False, only=None, adapters=None, do_reload=True, prices=True, cboe_only=False) -> dict:
     ddir = data_dir()
     rdir = ddir / "refresh"
     rdir.mkdir(parents=True, exist_ok=True)
@@ -397,7 +397,17 @@ def run(skip_cboe=False, only=None, adapters=None, do_reload=True, prices=True) 
     summary: dict = {"started": started.isoformat(timespec="seconds"), "steps": {}}
     t0 = time.time()
     summary["steps"]["cboe"] = {"status": "skipped"} if skip_cboe else step_cboe(log)
-    if not newest_list_file():
+    if cboe_only:
+        log("cboe-only: skipping issuer crawl, snapshot, risk-free, FX and prices")
+        for step in ("holdings", "snapshot", "riskfree", "fx", "prices"):
+            summary["steps"][step] = {"status": "skipped"}
+        if not newest_list_file() and summary["steps"]["cboe"].get("status") != "ok":
+            log("no Cboe list file available (the Cboe step failed and there is no previous one); stopping")
+            summary["status"] = "failed"
+        else:
+            summary["steps"]["reload"] = reload_app(log) if do_reload else {"status": "skipped"}
+            summary["status"] = "ok" if summary["steps"]["cboe"].get("status") in ("ok", "skipped") else "failed"
+    elif not newest_list_file():
         log("no Cboe list file available (the Cboe step failed and there is no previous one); stopping")
         summary["status"] = "failed"
     else:
@@ -426,6 +436,8 @@ def run(skip_cboe=False, only=None, adapters=None, do_reload=True, prices=True) 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--skip-cboe", action="store_true", help="reuse the current Cboe list files")
+    ap.add_argument("--cboe-only", action="store_true",
+                    help="refresh Cboe list + fund overview only; skip issuer crawl, snapshot and prices")
     ap.add_argument("--only", default="", help="comma-separated fund tickers (their sub-funds are followed too)")
     ap.add_argument("--adapters", default="", help="comma-separated adapter names to run (e.g. bmo,ci)")
     ap.add_argument("--no-reload", action="store_true")
@@ -433,7 +445,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     only = {x.strip().upper() for x in a.only.split(",") if x.strip()} or None
     ads = {x.strip() for x in a.adapters.split(",") if x.strip()} or None
-    s = run(a.skip_cboe, only, ads, not a.no_reload, not a.no_prices)
+    s = run(a.skip_cboe, only, ads, not a.no_reload, not a.no_prices, a.cboe_only)
     return 0 if s.get("status") in ("ok", "already-running") else 1
 
 
