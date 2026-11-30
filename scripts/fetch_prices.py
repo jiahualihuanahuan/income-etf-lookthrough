@@ -74,7 +74,9 @@ def main() -> None:
             d = fetch(sym)
             time.sleep(0.25)
             if d:
-                f.write_text(json.dumps(d, separators=(",", ":")))
+                tmp = f.with_suffix(".tmp")
+                tmp.write_text(json.dumps(d, separators=(",", ":")))
+                tmp.replace(f)   # atomic: a crash never leaves a half-written file
                 return "ok"
         return "miss"
 

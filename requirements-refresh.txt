@@ -1,0 +1,4 @@
+# Only the refresh job needs these (the web app itself is standard-library Python).
+playwright==1.65.2   # headless Chromium for the Cboe Canada screener API (behind an AWS WAF)
+openpyxl==3.1.5      # Harvest and CIBC publish holdings as .xlsx
+tzdata==2025.2       # time zones for the weekly schedule on slim images

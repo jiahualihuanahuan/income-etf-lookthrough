@@ -267,8 +267,31 @@ function closeFund(push = true) {
 // ---------------------------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------------------------
+// First run: DATA_DIR is empty until the refresh job has built it. Show how to build it instead of empty lists.
+function renderNotBuilt(status) {
+  const d = status.data || {};
+  const lr = d.last_run, sc = d.scheduler;
+  document.querySelectorAll("#favs, #tabs").forEach((el) => (el.hidden = true));
+  if ($("#q")) $("#q").disabled = true;
+  $("#dataline").textContent = "Data not built yet";
+  $("#lists").innerHTML = `<section class="setup">
+    <h2>Data not built yet — run the refresh</h2>
+    <p>The app reads everything from <code>${esc(d.dataDir || "DATA_DIR")}</code>, which is not in git and is empty on a new server.
+       The refresh job pulls the Cboe Canada list, each issuer's holdings, prices and the Bank of Canada T-bill rate, then builds the snapshot.</p>
+    ${d.refreshRunning ? `<p class="running">A refresh is running right now. This page reloads by itself when it finishes.</p>` : ""}
+    <p><b>First build</b> (from the folder with <code>docker-compose.yml</code>, takes about 25–30 minutes):</p>
+    <pre>docker compose run --rm refresh</pre>
+    <p>After that the <code>refresh-scheduler</code> service refreshes weekly${sc && sc.schedule ? ` (${esc(sc.schedule)}; next ${esc((sc.next_run || "").replace("T", " ").slice(0, 16))})` : " (default Sunday 03:00 America/Toronto)"}.</p>
+    <p>Still missing:</p><ul>${(d.missing || []).map((m) => `<li>${esc(m)}</li>`).join("")}</ul>
+    ${lr ? `<p>Last refresh: ${esc(lr.status || "?")}, started ${esc((lr.started || "").replace("T", " "))}${lr.seconds ? `, ${Math.round(lr.seconds / 60)} min` : ""}. Log: <code>DATA_DIR/refresh/logs/</code></p>` : ""}
+  </section>`;
+  if (d.refreshRunning) setTimeout(() => location.reload(), 60000);
+}
+
 async function boot() {
-  const [lists, status] = await Promise.all([fetch("/api/lists").then((r) => r.json()), fetch("/api/status").then((r) => r.json())]);
+  const status = await fetch("/api/status").then((r) => r.json());
+  if (status.data && !status.data.ready) return renderNotBuilt(status);
+  const lists = await fetch("/api/lists").then((r) => r.json());
   LISTS = lists;
   BY_TICKER = {};
   for (const L of [lists.aum, lists.diversification, lists.performance]) {

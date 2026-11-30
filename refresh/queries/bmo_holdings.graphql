@@ -1,0 +1,354 @@
+query BmoHoldings(
+  $locale: String
+  $entityId: String
+  $effectiveDate: String
+) {
+  webProfiles(locale: $locale, entityId: $entityId, take:1) {
+         holdingsContextTags
+         fund {
+            autocallableMetrics(take: 1,sortDirection: "D") {
+            averageLifeToMaturityYears
+            autocallablesAboveAutocallThreshold
+            averageConditionalCouponRate
+            autocallablesNearMaturityPrincipalRisk
+            autocallablesAboveCouponThreshold
+            effectiveDate
+        }
+      annotations {
+        tags
+        text
+      }
+      }
+    entityId
+    fundName
+    pdfFilename
+    top10Holding
+    top10HoldingContext
+    holdingsContextTags
+ webProfileSalesOptions {
+    salesOption {
+                currency {
+          iso4217alpha
+        }
+      prices(sortDirection: "D", take: 1) {
+        reinvestmentPrice
+        yield7Day
+        yield7DayEffective
+        effectiveDate
+        navps
+        totalNetAssets
+        unitsOutstanding
+      }
+      series {
+        ticker
+      }
+    }
+ }
+    fund {
+      otherId
+      inceptionDate
+      assetClass {
+        entityId
+      }
+      portfolios(
+        sortDirection: "D",
+        take: 1,
+        endDate:$effectiveDate,
+        filters: [{propertyId: "id", operator: "NOTCONTAINS", propertyValue: "override"}],
+      ) {
+        entityId
+        effectiveDate
+        numberOfHoldings
+        fixedIncomeAllocation
+        equityAllocation
+        commodityAllocation
+        cashAllocation
+derivativesAllocation
+        allHoldings: kb2Holdings(
+          filters: [{propertyId: "id", operator: "NOTCONTAINS", propertyValue: "override"}],
+          sortBy: "allocation",
+          sortDirection:"D"
+        ) {
+              entityId
+              context
+              holding
+              allocation
+          sector
+          currency
+          assetClass
+          isin
+          parValue
+          coupon
+          maturityDate
+          baseMarketValue
+          ticker
+          numberOfShares
+        }
+        assetSubType: kb2Allocations(
+          filters: [
+            {propertyId: "id", operator: "NOTCONTAINS", propertyValue: "override"},
+            { propertyId: "context", operator: "=", propertyValue: "AssetSubType" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        rating: kb2Allocations(
+          filters: [
+            {propertyId: "id", operator: "NOTCONTAINS", propertyValue: "override"},
+            { propertyId: "context", operator: "=", propertyValue: "Rating" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+             IndexMembers: kb2Allocations(
+            filters: [
+              { propertyId: "context", operator: "=", propertyValue: "IndexMembers" }
+            ]
+          ) {
+            ...KB2Allocation
+          }
+        shortTermRating: kb2Allocations(
+          filters: [
+            {propertyId: "id", operator: "NOTCONTAINS", propertyValue: "override"},
+            { propertyId: "context", operator: "=", propertyValue: "RatingShortTerm" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        longTermRating: kb2Allocations(
+          filters: [
+            {propertyId: "id", operator: "NOTCONTAINS", propertyValue: "override"},
+            { propertyId: "context", operator: "=", propertyValue: "LongTermRating" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        underlyingSecurityCountry: kb2Allocations(
+          filters: [
+            {
+              propertyId: "context"
+              operator: "="
+              propertyValue: "UnderlyingSecurityCountry"
+            }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        underlyingSecuritySector: kb2Allocations(
+          filters: [
+            {
+              propertyId: "context"
+              operator: "="
+              propertyValue: "UnderlyingSecuritySector"
+            }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        underlyingSecurityName: kb2Allocations(
+          filters: [
+            {
+              propertyId: "context"
+              operator: "="
+              propertyValue: "UnderlyingSecurityName"
+            }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        term: kb2Allocations(
+          filters: [
+            {propertyId: "id", operator: "NOTCONTAINS", propertyValue: "override"},
+            { propertyId: "context", operator: "=", propertyValue: "Term" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        country: kb2Allocations(
+          filters: [
+            {propertyId: "id", operator: "NOTCONTAINS", propertyValue: "override"},
+            { propertyId: "context", operator: "=", propertyValue: "Country" }
+          ]
+        ) {
+          ...KB2Allocation
+          holdingEntityid
+        }
+        currency: kb2Allocations(
+          filters: [
+            {propertyId: "id", operator: "NOTCONTAINS", propertyValue: "override"},
+            { propertyId: "context", operator: "=", propertyValue: "Currency" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        assetClass: kb2Allocations(
+          filters: [
+            {propertyId: "id", operator: "NOTCONTAINS", propertyValue: "override"},
+            {
+              propertyId: "context"
+              operator: "="
+              propertyValue: "AssetClass"
+            }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        assetType: kb2Allocations(
+          filters: [
+            {propertyId: "id", operator: "NOTCONTAINS", propertyValue: "override"},
+            { propertyId: "context", operator: "=", propertyValue: "AssetType" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        fixedIncomeAssetType: kb2Allocations(
+          filters: [
+            {propertyId: "id", operator: "NOTCONTAINS", propertyValue: "override"},
+            { propertyId: "context", operator: "=", propertyValue: "FixedIncomeAssetType" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        sector: kb2Allocations(
+          filters: [
+            { propertyId: "context", operator: "=", propertyValue: "Sector" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        indexSector: kb2Allocations(
+          filters: [
+            { propertyId: "context", operator: "=", propertyValue: "IndexSector" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        industryGroup: kb2Allocations(
+          filters: [
+            {
+              propertyId: "context"
+              operator: "="
+              propertyValue: "IndustryGroup"
+            }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        industry: kb2Allocations(
+          filters: [
+            { propertyId: "context", operator: "=", propertyValue: "Industry" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        subIndustry: kb2Allocations(
+          filters: [
+            {
+              propertyId: "context"
+              operator: "="
+              propertyValue: "SubIndustry"
+            }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+
+        bondTerm: kb2Allocations(
+          filters: [
+            { propertyId: "context", operator: "=", propertyValue: "Term" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+        countryOfRisk: kb2Allocations(
+          filters: [
+            { propertyId: "context", operator: "=", propertyValue: "CountryOfRisk" }
+          ]
+        ) {
+          ...KB2Allocation
+          holdingEntityid
+        }
+        assetClassRegion: kb2Allocations(
+          filters: [
+            { propertyId: "context", operator: "=", propertyValue: "AssetClassRegion" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+                  equitySector: kb2Allocations(
+          filters: [
+            { propertyId: "context", operator: "=", propertyValue: "EquitySector" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+                            fixedIncomeSector: kb2Allocations(
+          filters: [
+            { propertyId: "context", operator: "=", propertyValue: "FixedIncomeSector" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+          assetTypeRegion: kb2Allocations(
+          filters: [
+            { propertyId: "context", operator: "=", propertyValue: "AssetTypeRegion" }
+          ]
+        ) {
+          ...KB2Allocation
+        }
+    top10: kb2Holdings (take:10, sortBy: "allocation", sortDirection:"D") {
+      assetClass
+      region
+      country
+      sector
+      allocation
+                      entityId
+              holding
+          currency
+                  isin
+          parValue
+          coupon
+          maturityDate
+          baseMarketValue
+          ticker
+          numberOfShares
+    }
+
+      }
+      aum
+      aumDate
+      cifscCategory {
+        id
+        name
+      }
+      assetClass {
+        id
+        entityId
+        name
+        effectiveDate
+      }
+      riskRating {
+        name
+        entityId
+        sortOrder
+      }
+      entityId
+      investmentObjective
+      whoIsThisFundFor
+    }
+
+    underlyingFundHolding
+    sectorAllocation
+    assetClassAllocation
+    assetGroupAllocation
+    targetAssetAllocation
+    geographicAllocation
+    creditQualityRateAllocation
+  }
+}
+fragment KB2Allocation on KB2Allocation {
+  entityId
+  context
+  holding
+  allocation
+}

@@ -1,4 +1,4 @@
-# ETF Look-through
+# income-etf-lookthrough
 
 Pick any ETF from the **Cboe Canada screener list** and see what it really owns: fund → sub-funds →
 … → individual securities. Weights multiply at every layer, the same security reached through several
@@ -28,46 +28,161 @@ Every ranking rule lives in `config/mappings.toml`. If a parameter is blank, tha
 
 信息整理，不是买卖建议 / Information only, not investment advice.
 
-## Run
+## Run on a server (Docker)
+
+The repo holds code and config only. `data/` is built on the server by the refresh job and is
+never committed. First deployment:
 
 ```bash
-docker compose up -d --build        # http://<server>:8093   (HOST_PORT=… to change)
+git clone https://github.com/jiahualihuanahuan/income-etf-lookthrough.git
+cd income-etf-lookthrough
+docker compose build                    # one image for the app, the scheduler and the refresh job
+docker compose run --rm refresh         # FIRST BUILD of ./data — about 25–30 minutes, see "Refresh" below
+docker compose up -d                    # app on http://<server>:8093 + weekly refresh-scheduler
 ```
 
-Local without Docker (Python ≥ 3.11, standard library only):
+Updating an existing deployment:
 
 ```bash
-python3 -m app.server               # PORT=8093 DATA_DIR=./data by default
+cd income-etf-lookthrough
+git pull
+docker compose up -d --build            # rebuilds the image, restarts app + scheduler; ./data is kept
+```
+
+Until `./data` has been built, the app does not crash. It shows a **"Data not built yet — run the
+refresh"** page that names what is missing and the command above. If you start with
+`docker compose up -d` instead, the scheduler notices the empty `./data` and runs the first build
+by itself (`[refresh] run_on_start_if_empty`); the page says "a refresh is running" and reloads
+itself until the data is there. Only one refresh can run at a time (lock file
+`data/refresh/.lock`), so starting both is harmless.
+
+Compose services:
+
+| Service | What | Notes |
+|---|---|---|
+| `income-etf-lookthrough` | the web app (port `${HOST_PORT:-8093}`) | standard-library Python |
+| `refresh-scheduler` | sleeps until the weekly slot, runs the refresh, POSTs `/api/reload` | `python -m refresh.scheduler`; `docker compose logs -f refresh-scheduler` |
+| `refresh` | one-off manual refresh / first build | profile `manual`, so `up` never starts it; use `docker compose run --rm refresh` |
+
+All three share `./data:/data` and `./config:/app/config:ro`.
+
+Local without Docker (Python ≥ 3.11):
+
+```bash
+python3 -m app.server               # PORT=8093 DATA_DIR=./data by default (web app: standard library only)
+pip install -r requirements-refresh.txt && python -m playwright install chromium
+python3 -m refresh.pipeline         # build ./data
 python3 -m unittest discover -s tests -t .
 ```
 
-## Data (`data/`, never committed)
+## Refresh (weekly job)
 
-| Path | What | How it gets there |
-|---|---|---|
-| `data/cboe-screener/*.csv` | Cboe Canada screener export; the newest file wins | copy the CSV in |
-| `data/holdings.json` | normalized holdings for every fund we have data for | `scripts/build_snapshot.py` |
-| `data/cboe-overview/fund_overview.csv` | optional; inception dates and names for funds that are not on the list | copy from the earlier Cboe crawl |
-| `data/riskfree.json` | Bank of Canada 3-month T-bill yields, daily from 2001 | `scripts/fetch_riskfree.py` |
-| `data/prices/<T>.json` | daily adjusted close for each listed ETF | `scripts/fetch_prices.py` |
-| `data/favourites.json` | the shared favourites list | the ☆ buttons in the app |
+**Schedule:** weekly, **Sunday 03:00 America/Toronto** by default. Change it in
+`config/mappings.toml`:
 
-Refresh everything with one command:
-
-```bash
-ISSUER_DIR=/workspace/cboe_etfs \
-CURATED=/workspace/covered-call-holdings/2026-11-19/lookthru/holdings.json \
-FUND_LIST_EXTRA=/workspace/cboe_etfs/etf_list.csv \
-RELOAD_URL=http://localhost:8093/api/reload \
-scripts/refresh.sh
+```toml
+[refresh]
+schedule = "sun 03:00"            # mon … sun, HH:MM 24-hour
+timezone = "America/Toronto"
 ```
 
-`POST /api/reload` re-reads `data/`. After editing `config/mappings.toml`, restart the container.
+or with env `REFRESH_SCHEDULE="wed 22:30"` / `REFRESH_TZ=...` on the compose services. The
+scheduler re-reads the file before each wait, so a new time applies after the current wait; restart
+it (`docker compose restart refresh-scheduler`) to apply immediately. `data/refresh/scheduler.json`
+shows the active schedule and the next run; `python -m refresh.scheduler --print` prints it.
+
+**What one run does** (`refresh/pipeline.py`, also `scripts/refresh.sh`), in order:
+
+1. **Cboe Canada lists** (`refresh/cboe.py`). Opens the public screener page in headless Chromium
+   once (the site's API sits behind an AWS WAF that only answers a browser) and calls its own
+   `search-api/search_v2` endpoint, about 10 requests, 1 s apart:
+   - the options-strategies list the app ranks (`c=CAD&fi_s=11&ju=39&pt=ETF,PTF`) →
+     `data/cboe-screener/cboe-canada-etf-screener-options-strategies-<date>.csv` (newest 4 kept);
+   - every CAD-listed ETF with issuer, asset class and inception → `data/cboe-overview/fund_overview.csv`.
+   A failed or suspiciously short pull (< `min_list_size`) keeps the previous files.
+2. **Issuer holdings** (`refresh/adapters.py`), fund by fund, from each issuer's own public site.
+   The Cboe "provider" picks the adapter (`[refresh.issuer_adapters]`). Sub-funds found in a fund's
+   holdings (a Canadian ETF in the Cboe universe, e.g. HHIS → LLHE, ZWB → ZEB, XSP → IVV block) are
+   fetched too, up to `max_subfund_depth = 3`. A **successful** fetch replaces
+   `data/holdings-cache/<TICKER>.json`; a **failed or blocked** fetch is logged and leaves that file
+   — the last good data — exactly as it was. Nothing is estimated: a fund that never succeeded has
+   no holdings and shows as unresolved.
+3. **Snapshot**: the cache is exported to `data/issuers/<adapter>/holdings.csv` and
+   `scripts/build_snapshot.py` rebuilds `data/holdings.json` (written to a temp file and swapped in
+   only if the build succeeds).
+4. **Bank of Canada** 3-month T-bill (`scripts/fetch_riskfree.py`) and **Yahoo** adjusted-close
+   prices (`scripts/fetch_prices.py`). Both write atomically; a failure keeps the old files.
+5. **`POST /api/reload`** to the app (`[refresh] reload_url`, default
+   `http://income-etf-lookthrough:8093/api/reload` on the compose network; env `RELOAD_URL`).
+   If the app is not running (first build), the data is simply read at its next start.
+
+**Politeness.** One User-Agent, at least 1.1 s between requests to the same host, robots.txt
+`Crawl-delay` honoured (Global X 30 s, Brompton 10 s — Global X alone is ~25 of the run's minutes),
+retries with back-off on 429/503. Bot walls (Cloudflare, Vercel, 401/403) are **never** worked
+around: the fund is logged as `blocked`. Issuer responses are cached on disk in `data/cache/http/`
+for `cache_ttl_hours = 20`, so re-running the same day re-uses them.
+
+**Results of every run:** `data/refresh/last_run.json` (status, timings, per-fund and per-adapter
+ok/failed/blocked/kept-previous counts) and a log in `data/refresh/logs/` (newest 20 kept).
+`/api/status` → `data` shows the last run and the next scheduled one.
+
+Useful variants:
+
+```bash
+docker compose run --rm refresh python -m refresh.pipeline --skip-cboe          # keep the current Cboe list
+docker compose run --rm refresh python -m refresh.pipeline --only ZWC,HMAX      # a few funds (+ sub-funds)
+docker compose run --rm refresh python -m refresh.pipeline --adapters bmo,ci    # one or two issuers
+```
+
+### Issuer adapters
+
+| Adapter | Cboe provider(s) | Source | Scope |
+|---|---|---|---|
+| `bmo` | BMO | public GraphQL fund API (`df.bmogam.com`) | full, daily |
+| `hamilton` | Hamilton ETFs | fund page table | full, month-end |
+| `harvest` | Harvest Portfolios Group | holdings `.xlsx` | full, month-end |
+| `evolve` | Evolve ETFs | daily holdings CSV | full |
+| `globalx` | Global X | fund page | top 10 (site publishes no more) |
+| `ci` | CI, Invesco | daily holdings CSV export (fund ids read from CI's ETF price page) | full |
+| `brompton` | Brompton Group | fund page (slug from the product sitemap) | top 25, quarterly |
+| `ninepoint` | Ninepoint Partners | fund page "Underlying Equity Exposure" | as published |
+| `purpose` | Purpose Investments | fund JSON API | full — **currently blocked** by a Vercel bot check, so logged as `blocked` |
+| `ishares` | iShares | holdings CSV (pages from BlackRock's product list) | full, incl. the underlying fund's block (e.g. XSP → IVV) |
+| `cibc` | CIBC | daily holdings `.xlsx` (all ETFs) | full |
+| `rbc` | RBC GAM | public CMS JSON | full, names only |
+| `nbi` | National Bank Investments | fund page | top 10 |
+| `guardian` | Guardian Capital | fund page | top holdings |
+| `mulvihill` | Mulvihill | monthly fact-sheet PDF (`pdftotext`) | top holdings |
+| `firsttrust` | First Trust | holdings listing page | full |
+| — | Vanguard, J.P. Morgan, Manulife, Mackenzie, Dynamic, Fidelity, AGF, LongPoint, Corton | reasons in `[refresh.unsupported]` (robots.txt, 403/Cloudflare, no weights published, JS-only) | logged every run |
+
+Page ids that cannot be derived from the ticker live in `[refresh.source_keys.*]` (Brompton,
+Ninepoint, Purpose slugs; CI fund ids are discovered automatically). Add an entry there when the
+log says "add it under [refresh.source_keys…]".
+
+## Data (`data/`, never committed)
+
+| Path | What | Written by |
+|---|---|---|
+| `data/cboe-screener/*.csv` | Cboe options-strategies list; the newest file wins | refresh step 1 |
+| `data/cboe-overview/fund_overview.csv` | every CAD-listed ETF: name, issuer, asset classes, inception | refresh step 1 |
+| `data/holdings-cache/<T>.json` | last good holdings per fund, as published | refresh step 2 |
+| `data/issuers/<adapter>/holdings.csv` | the cache in the importer's input format | refresh step 3 |
+| `data/holdings.json` | normalized holdings snapshot the app reads | `scripts/build_snapshot.py` |
+| `data/riskfree.json` | Bank of Canada 3-month T-bill yields, daily from 2001 | `scripts/fetch_riskfree.py` |
+| `data/prices/<T>.json` | daily adjusted close for each listed ETF | `scripts/fetch_prices.py` |
+| `data/refresh/` | `last_run.json`, `scheduler.json`, `logs/`, `.lock` | refresh job |
+| `data/cache/http/` | issuer response cache (pruned after 30 days) | refresh job |
+| `data/favourites.json` | the shared favourites list | the ☆ buttons in the app |
+
+`POST /api/reload` re-reads `data/`. After editing `config/mappings.toml` (other than the
+schedule), restart the app: `docker compose restart income-etf-lookthrough`.
 
 ### How the holdings snapshot is built
 
-`scripts/build_snapshot.py` reads every `<issuer>/holdings.csv` from the earlier issuer crawl, plus
-the optional curated covered-call `holdings.json`. It keeps one source per fund, chosen in this order:
+`scripts/build_snapshot.py` reads every `<issuer>/holdings.csv` under `--issuer-dir` (the refresh
+job passes `data/issuers`; any folder in the same format works, plus an optional curated
+`--curated holdings.json`). It keeps one source per fund, chosen in this order:
 
 1. a source that names its positions beats one that is mostly (≥ 50%) an "Other holdings" lump;
 2. complete holdings beat top-N lists;
@@ -107,7 +222,9 @@ This one file holds all of the following:
 - ticker aliases;
 - name→ticker overrides;
 - per-issuer import rules: weight units, complete issuers, rows to skip, and underlying-fund
-  sections.
+  sections;
+- the refresh job: schedule, politeness, Cboe filters, issuer → adapter map, page ids, and the
+  reasons for issuers that cannot be scraped (`[refresh]`).
 
 Add a `[names]` entry when the UI shows a sub-fund as unresolved that you know the ticker for.
 
@@ -125,14 +242,18 @@ Add a `[names]` entry when the UI shows a sub-fund as unresolved that you know t
 ## Credits
 
 The look-through algorithm is a Python port of `composeLookthrough` from portfolio-x-ray
-(`src/lib/lookthru/lookthrough.ts`). Holdings come from the issuer crawl under `/workspace/cboe_etfs`
-and the covered-call crawl.
+(`src/lib/lookthru/lookthrough.ts`). The issuer adapters are ports of the earlier Cboe/issuer and
+covered-call crawlers.
 
 ## Limits
 
-- Holdings are a snapshot. As-of dates differ by issuer and are shown per fund in **Sources**. The
-  app does no live scraping.
-- Funds with no holdings data stay **Unresolved**. Most of these are Purpose Yield Shares and
-  Ninepoint single-stock funds.
+- Holdings are a weekly snapshot. As-of dates differ by issuer (daily for BMO/CI/Evolve/iShares,
+  month-end for Hamilton/Harvest, quarterly for Brompton) and are shown per fund in **Sources**.
+  The web app itself does no scraping; only the refresh job does.
+- Funds with no holdings data stay **Unresolved**. Most of these are Purpose funds (site blocks
+  scripts), Ninepoint single-stock funds (no weights published), and the issuers listed in
+  `[refresh.unsupported]`.
+- The Cboe step needs headless Chromium; if Cboe changes its site, the previous list files stay in
+  use and the log says why.
 - Yahoo Finance data is unofficial. The Bank of Canada T-bill series starts on 2001-01-02, so older
   funds' Sharpe windows start there, and the UI says so.

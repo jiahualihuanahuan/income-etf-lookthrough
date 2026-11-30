@@ -23,10 +23,14 @@ def main() -> None:
         v = (o.get(series) or {}).get("v")
         if v not in (None, ""):
             obs.append([o["d"], float(v)])
+    if len(obs) < 100:   # a broken response must not replace the last good file
+        sys.exit(f"{series}: only {len(obs)} observations returned; keeping the previous file")
     out = data_path("riskfree_file")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"series": series, "source": url, "fetched": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"series": series, "source": url, "fetched": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                "observations": obs}))
+    tmp.replace(out)   # atomic swap
     print(f"{series}: {len(obs)} observations {obs[0][0]} .. {obs[-1][0]} -> {out}")
 
 

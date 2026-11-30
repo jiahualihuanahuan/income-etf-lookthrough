@@ -89,7 +89,31 @@ class Store:
         self.reload()
 
     def reload(self) -> None:
+        """Re-read DATA_DIR. Never raises: a broken or missing file leaves the previous view in place
+        (or an empty one on first start) and is reported by status()["data"]."""
+        try:
+            self._reload()
+            self.load_error = ""
+        except Exception as e:  # noqa: BLE001 - the server must keep running
+            self.load_error = f"{e.__class__.__name__}: {e}"
+            print(f"reload failed: {self.load_error}", flush=True)
+            if not hasattr(self, "summaries"):
+                self.cfg, self.etfs, self.list_meta = load_config(), [], {"file": None, "error": self.load_error}
+                self.funds, self.names, self.listed, self.summaries = {}, {}, set(), {}
+                self.snapshot_meta, self.rf_meta, self.load_seconds = {}, {}, 0
+
+    def changed_on_disk(self) -> bool:
+        """True when the refresh job has written new data since the last load (checked at most
+        every 15 s). Lets the app pick up a finished refresh even if POST /api/reload never arrived."""
+        now = time.time()
+        if now - getattr(self, "_checked", 0) < 15:
+            return False
+        self._checked = now
+        return _stamp() != getattr(self, "stamp", None)
+
+    def _reload(self) -> None:
         t0 = time.time()
+        self.stamp = _stamp()
         cfg = load_config()
         etfs, list_meta = load_cboe_list()
         snap_path = data_path("holdings_snapshot")
@@ -110,7 +134,7 @@ class Store:
             s = {
                 **r,
                 "inception": inception,
-                "inceptionSource": "Cboe list" if r["inception"] else ("Cboe fund overview (2026-11-28 crawl)" if inception else ""),
+                "inceptionSource": "Cboe list" if r["inception"] else ("Cboe fund overview" if inception else ""),
                 "hasHoldings": t in funds,
             }
             if lt:
@@ -199,6 +223,31 @@ class Store:
             summary = {**summary, "onList": True}
         return {"summary": summary, "lookthrough": lt}
 
+    def data_state(self) -> dict:
+        """Is DATA_DIR built? 'ready' needs a Cboe list AND a holdings snapshot. Missing pieces are
+        listed so the UI can show a "data not built yet, run the refresh" page instead of empty lists."""
+        missing = [f"could not load data: {self.load_error}"] if getattr(self, "load_error", "") else []
+        if not self.list_meta.get("file"):
+            missing.append(self.list_meta.get("error") or "Cboe list CSV")
+        if not self.funds:
+            p = data_path("holdings_snapshot")
+            missing.append(f"holdings snapshot ({p})")
+        rdir = data_dir() / "refresh"
+        info = {}
+        for name in ("last_run", "scheduler"):
+            f = rdir / f"{name}.json"
+            if f.exists():
+                try:
+                    d = json.loads(f.read_text())
+                except ValueError:
+                    continue
+                info[name] = {k: d.get(k) for k in ("started", "finished", "seconds", "status", "schedule", "next_run",
+                                                    "last_run", "last_exit") if k in d}
+                if name == "last_run" and "holdings" in d.get("steps", {}):
+                    info[name]["byAdapter"] = d["steps"]["holdings"].get("by_adapter")
+        running = (rdir / ".lock").exists() and _locked(rdir / ".lock")
+        return {"ready": not missing, "missing": missing, "dataDir": str(data_dir()), "refreshRunning": running, **info}
+
     def status(self) -> dict:
         rows = list(self.summaries.values())
         by_issuer: dict[str, list[int]] = {}
@@ -212,4 +261,28 @@ class Store:
             "withPrices": sum("firstPrice" in r for r in rows),
             "byIssuer": {k: {"resolved": v[0], "unresolved": v[1]} for k, v in sorted(by_issuer.items())},
             "loadSeconds": self.load_seconds,
+            "data": self.data_state(),
         }
+
+
+def _locked(path) -> bool:
+    """True while a refresh holds DATA_DIR/refresh/.lock."""
+    import fcntl
+    try:
+        with open(path) as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(fh, fcntl.LOCK_UN)
+    except OSError:
+        return False
+    return False
+
+
+def _stamp() -> tuple:
+    """mtimes of the files a refresh replaces (the list, the snapshot, the end-of-run summary)."""
+    cfg = load_config()["sources"]
+    paths = [data_path("holdings_snapshot"), data_dir() / "refresh" / "last_run.json"]
+    paths += sorted(data_dir().glob(cfg["cboe_list_glob"]))
+    return tuple((str(p), p.stat().st_mtime) for p in paths if p and p.exists())

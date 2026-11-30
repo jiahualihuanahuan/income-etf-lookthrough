@@ -63,6 +63,10 @@ class Handler(BaseHTTPRequestHandler):
             if WEB.resolve() in f.parents and f.is_file():
                 return self._file(f)
             return self._json({"error": "not found"}, 404)
+        if path.startswith("/api/") and STORE.changed_on_disk():
+            # a refresh finished (and its POST /api/reload did not reach us): re-read DATA_DIR
+            STORE.reload()
+            _lists_cache = None
         if path == "/api/lists":
             if _lists_cache is None:
                 _lists_cache = json.dumps(STORE.lists(), separators=(",", ":")).encode()

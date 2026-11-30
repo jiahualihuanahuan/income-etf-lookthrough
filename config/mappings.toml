@@ -14,8 +14,9 @@
 cboe_list_glob = "cboe-screener/*.csv"
 # Normalized holdings snapshot written by scripts/build_snapshot.py.
 holdings_snapshot = "holdings.json"
-# Optional extra metadata (inception dates) from an earlier Cboe crawl.
-# Used only to fill blanks the screener CSV leaves; leave "" to disable.
+# Every CAD-listed ETF (ticker, name, issuer, asset classes, inception), written
+# by the refresh job (refresh/cboe.py). Used to recognise sub-funds, pick their
+# issuer adapter, fill inception dates and the fund-level asset-class fallback.
 fund_overview_csv = "cboe-overview/fund_overview.csv"
 # Daily price histories (Yahoo adjusted close) cached by scripts/fetch_prices.py.
 prices_dir = "prices"
@@ -221,3 +222,297 @@ vanguard = ["holdings_type", "^look-through$"]
 [favourites]
 server_file = "favourites.json"      # in DATA_DIR: {"tickers": ["TICKER", ...], "updated": ...}
 max_items = 200
+
+# =============================================================================
+# Weekly refresh job (refresh/pipeline.py, run by the "refresh-scheduler"
+# service in docker-compose.yml; first build: docker compose run --rm refresh)
+# =============================================================================
+[refresh]
+# WHEN: weekly, on this day and local time, in this time zone.
+# Env REFRESH_SCHEDULE="sun 03:00" and REFRESH_TZ override these two.
+schedule = "sun 03:00"            # day = mon tue wed thu fri sat sun; time = HH:MM (24 h)
+timezone = "America/Toronto"
+# Run once as soon as the scheduler starts when DATA_DIR has no holdings yet.
+run_on_start_if_empty = true
+# Where the refresh tells the running app to re-read DATA_DIR (env RELOAD_URL overrides).
+# "income-etf-lookthrough" is the app's service name on the compose network.
+reload_url = "http://income-etf-lookthrough:8093/api/reload"
+
+# Politeness. One User-Agent for every issuer request, a minimum gap between
+# requests to the same host, and the robots.txt Crawl-delay where a site sets one.
+user_agent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+default_delay_s = 1.1
+# Disk cache of issuer responses (DATA_DIR/cache/http). A re-run within this many
+# hours re-uses the files instead of hitting the sites again.
+cache_ttl_hours = 20
+cache_keep_days = 30
+keep_logs = 20
+# Sub-funds (a Canadian ETF inside a fund's holdings) are fetched too, this deep.
+max_subfund_depth = 3
+# After this many "blocked" answers from one issuer site (and no success) in a run,
+# its remaining funds are skipped and logged as blocked, instead of hammering the site.
+block_after = 2
+# A unit class (ZWP.T, CUDC.F, HHL.B, ...) whose own holdings fetch fails uses its base
+# fund's published portfolio (issuers publish holdings per fund, not per class). The
+# copy is labelled "same portfolio as <base>" in the fund's sources. false = off.
+share_class_fallback = true
+share_class_suffixes = ["A", "B", "F", "T", "U"]
+holdings_cache_dir = "holdings-cache"   # DATA_DIR/holdings-cache/<TICKER>.json = last good data per fund
+issuer_export_dir = "issuers"           # DATA_DIR/issuers/<adapter>/holdings.csv (input of build_snapshot.py)
+
+[refresh.crawl_delay]   # seconds between requests, from each site's robots.txt
+"www.globalx.ca" = 30.0
+"www.bromptongroup.com" = 10.0
+
+[refresh.cboe]
+base_url = "https://etfmarket.cboe.com"
+screener_page = "/canada/en/etf-screener"
+# The list the app ranks = https://etfmarket.cboe.com/canada/en/etf-screener?c=CAD&fi_s=11
+# (options strategies, CAD listings; ju=39 = Canada, pt = ETF share classes).
+list_filter = "c=CAD&fi_s=11&ju=39&pt=ETF,PTF"
+# Every CAD-listed ETF, used to recognise sub-funds and their issuers.
+universe_filter = "c=CAD&ju=39&pt=ETF,PTF"
+list_file_prefix = "cboe-canada-etf-screener-options-strategies"
+keep_list_files = 4
+min_list_size = 50      # a smaller list is treated as a failed pull (previous file kept)
+delay_s = 1.0
+# Headless Chromium announces itself as "HeadlessChrome", which the WAF refuses; use a normal desktop string.
+browser_user_agent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+
+# Cboe's asset-class facet codes -> the names used by [asset_class] fund_level_*.
+[refresh.cboe.asset_class_codes]
+s = "Equity"
+b = "Fixed Income"
+ma = "Multi Asset"
+c = "Commodity"
+cc = "Cryptocurrencies"
+cu = "Currencies"
+vo = "Volatility"
+
+# Cboe "provider" name -> adapter in refresh/adapters.py. A provider not listed
+# here is logged as "no adapter" (its funds keep any last good data).
+[refresh.issuer_adapters]
+"BMO" = "bmo"
+"Hamilton ETFs" = "hamilton"
+"Harvest Portfolios Group" = "harvest"
+"Evolve ETFs" = "evolve"
+"Global X" = "globalx"
+"CI" = "ci"
+"Invesco" = "ci"                  # CI GAM publishes the Invesco ETFs' daily holdings
+"Brompton Group" = "brompton"
+"Ninepoint Partners" = "ninepoint"
+"Purpose Investments" = "purpose"
+"RBC Global Asset Management" = "rbc"
+"CIBC" = "cibc"
+"National Bank Investments" = "nbi"
+"Mulvihill" = "mulvihill"
+"Guardian Capital" = "guardian"
+"First Trust" = "firsttrust"
+"iShares" = "ishares"
+"Vanguard" = "vanguard"
+"J.P. Morgan Asset Management" = "jpmorgan"
+"Manulife Investments" = "manulife"
+"Mackenzie Investments" = "mackenzie"
+"Dynamic Funds" = "dynamic"
+"AGF" = "agf"
+"Fidelity" = "fidelity"
+"LongPoint Asset Management" = "longpoint"
+"Corton Capital" = "corton"
+
+# Issuers checked by hand whose sites give scripts no usable holdings. Their funds
+# are logged with this reason every run (and keep any last good data).
+# A reason starting with "blocked" is reported as blocked, otherwise as failed.
+[refresh.unsupported]
+vanguard = "not ported: vanguard.ca holdings come from a browser-only GraphQL call"
+jpmorgan = "blocked: robots.txt disallows /asset-management/ paths (am.jpmorgan.com); not scraped"
+manulife = "blocked: manulifeim.com returns HTTP 403 to scripts"
+mackenzie = "blocked: mackenzieinvestments.com holdings API sits behind a Cloudflare challenge"
+dynamic = "fund page lists top-10 names only, weights shown as '-'"
+fidelity = "fund page lists top-10 names only, no weights; full list only in semi-annual reports"
+agf = "AGF fund-card JSON endpoint returns {} for ETF series"
+longpoint = "blocked: holdings table is rendered by JavaScript only"
+corton = "not ported: quarterly summary of investment portfolio only"
+
+# Issuer-specific page ids/slugs where the URL cannot be built from the ticker.
+# CI/Invesco fund_ids are discovered automatically from CI's ETF price page;
+# Brompton slugs from its product sitemap; Ninepoint falls back to a slug of the
+# fund name. Entries here win. (Collected 2026-11 from the earlier crawls.)
+[refresh.source_keys.brompton]
+"BAAA" = "brompton-wellington-square-aaa-clo-etf"
+"BAAA.U" = "brompton-wellington-square-aaa-clo-etf"
+"BBBB" = "brompton-wellington-square-bbb-clo-etf"
+"BBBB.U" = "brompton-wellington-square-bbb-clo-etf"
+"BDIV" = "brompton-global-dividend-growth-etf"
+"BEPR" = "brompton-flaherty-crumrine-enhanced-investment-grade-preferred-etf"
+"BEPR.U" = "brompton-flaherty-crumrine-enhanced-investment-grade-preferred-etf"
+"BFIN" = "brompton-north-american-financials-dividend-etf"
+"BFIN.U" = "brompton-north-american-financials-dividend-etf"
+"BGIE" = "brompton-global-infrastructure-etf"
+"BLOV" = "brompton-north-american-low-volatility-dividend-etf"
+"BMAX" = "brompton-enhanced-multi-asset-income-etf"
+"BPRF" = "brompton-flaherty-crumrine-investment-grade-preferred-etf"
+"BPRF.U" = "brompton-flaherty-crumrine-investment-grade-preferred-etf"
+"CLSA" = "brompton-split-corp-enhanced-equity-income-etf"
+"EDGF" = "european-dividend-growth-fund"
+"HIG" = "global-healthcare-income-growth-etf"
+"HIG.U" = "global-healthcare-income-growth-etf"
+"KNGC" = "brompton-canadian-cash-flow-kings-etf"
+"KNGG" = "brompton-global-cash-flow-kings-etf"
+"KNGU" = "brompton-u-s-cash-flow-kings-etf"
+"KNGX" = "brompton-international-cash-flow-kings-etf"
+"PAYB" = "brompton-financials-highpay-etf"
+"PAYG" = "brompton-global-equity-highpay-etf"
+"PAYI" = "brompton-utilities-infrastructure-highpay-etf"
+"PAYT" = "brompton-technology-highpay-etf"
+"PAYU" = "brompton-u-s-equity-highpay-etf"
+"SPLT" = "brompton-split-corp-preferred-share-etf"
+"SPLT.U" = "brompton-split-corp-preferred-share-etf"
+"TLF" = "tech-leaders-income-etf"
+"TLF.U" = "tech-leaders-income-etf"
+
+[refresh.source_keys.ninepoint]
+"ABHI" = "ninepoint-barrick-highshares-etf"
+"BCHI" = "ninepoint-bce-highshares-etf"
+"CCHI" = "ninepoint-cameco-highshares-etf"
+"CQHI" = "ninepoint-canadian-natural-resources-highshares-etf"
+"CRHI" = "ninepoint-cnr-highshares-etf"
+"ECHI" = "ninepoint-enhanced-canadian-highshares-etf"
+"EDHI" = "ninepoint-enhanced-aerospace-and-defense-highshares-etf"
+"ENHI" = "ninepoint-enbridge-highshares-etf"
+"GBSL" = "ninepoint-global-select-fund"
+"GBUL" = "ninepoint-gold-bullion-fund"
+"GLDE" = "ninepoint-gold-precious-minerals-fund"
+"GOHI" = "ninepoint-alphabet-highshares-etf"
+"INFR" = "ninepoint-global-infrastructure-fund"
+"INHI" = "ninepoint-intel-highshares-etf"
+"NACO" = "ninepoint-alternative-credit-opportunities-fund"
+"NBAL" = "ninepoint-balancedplus-fund"
+"NBND" = "ninepoint-diversified-bond-fund"
+"NMNG" = "ninepoint-mining-evolution-fund"
+"NNRG" = "ninepoint-energy-fund"
+"NNRG.U" = "ninepoint-energy-fund"
+"NRGI" = "ninepoint-energy-income-fund"
+"NSAV" = "ninepoint-cash-management-fund"
+"NVHI" = "ninepoint-nvidia-highshares-etf"
+"PLHI" = "ninepoint-palantir-highshares-etf"
+"RYHI" = "ninepoint-ry-linked-highshares-etf"
+"SBUL" = "ninepoint-silver-bullion-fund"
+"SHHI" = "ninepoint-shopify-highshares-etf"
+"SUHI" = "ninepoint-suncor-highshares-etf"
+"SXHI" = "ninepoint-spacex-highshares-etf"
+"TDHI" = "ninepoint-td-linked-highshares-etf"
+"TIF" = "ninepoint-target-income-fund"
+"TKN" = "ninepoint-crypto-and-ai-leaders-etf"
+"TSHI" = "ninepoint-tesla-highshares-etf"
+"USHI" = "ninepoint-enhanced-us-equity-highshares-etf"
+
+[refresh.source_keys.purpose]
+"APLY" = "apple-yield-shares-purpose-etf"
+"ATDY" = "purpose-couche-tard-yield-shares-etf"
+"BNC" = "purpose-canadian-financial-income-fund"
+"BND" = "purpose-global-bond-fund"
+"BND.U" = "purpose-global-bond-fund"
+"BNSY" = "purpose-scotiabank-yield-shares-etf"
+"BNY" = "purpose-brookfield-yield-shares-etf"
+"BRKY" = "berkshire-hathaway-yield-shares-purpose-etf"
+"BTCC" = "purpose-bitcoin-etf"
+"BTCC.B" = "purpose-bitcoin-etf"
+"BTCC.J" = "purpose-bitcoin-etf"
+"BTCC.U" = "purpose-bitcoin-etf"
+"BTCO.B" = "purpose-core-bitcoin-etf"
+"BTCO.U" = "purpose-core-bitcoin-etf"
+"CNQY" = "purpose-canadian-natural-resources-yield-shares-etf"
+"CROC" = "purpose-credit-opportunities-class"
+"CROP" = "purpose-credit-opportunities-fund"
+"CROP.U" = "purpose-credit-opportunities-fund"
+"DOLY" = "purpose-dollarama-yield-shares-etf"
+"ENBY" = "purpose-enbridge-yield-shares-etf"
+"ETHH" = "purpose-ether-etf"
+"ETHH.B" = "purpose-ether-etf"
+"ETHH.U" = "purpose-ether-etf"
+"ETHO.B" = "purpose-core-ether-etf"
+"ETHO.U" = "purpose-core-ether-etf"
+"ETHY" = "purpose-ether-yield-etf"
+"FLX" = "purpose-global-flexible-credit-fund"
+"FLX.B" = "purpose-global-flexible-credit-fund"
+"FLX.U" = "purpose-global-flexible-credit-fund"
+"IGB" = "purpose-global-bond-class"
+"JPYS" = "jpys-yield-shares-purpose-etf"
+"KILO" = "purpose-gold-bullion-fund"
+"KILO.B" = "purpose-gold-bullion-fund"
+"KILO.U" = "purpose-gold-bullion-fund"
+"MNU.U" = "purpose-usd-cash-management-fund"
+"MNY" = "purpose-cash-management-fund"
+"MSFY" = "microsoft-yield-shares-purpose-etf"
+"PAYF" = "purpose-enhanced-premium-yield-fund"
+"PBD" = "purpose-total-return-bond-fund"
+"PBI" = "purpose-best-ideas-fund"
+"PBI.B" = "purpose-best-ideas-fund"
+"PDF" = "purpose-core-dividend-fund"
+"PDIV" = "purpose-enhanced-dividend-fund"
+"PGRX" = "purpose-global-resource-fund"
+"PHE" = "purpose-tactical-hedged-equity-fund"
+"PHE.B" = "purpose-tactical-hedged-equity-fund"
+"PHR" = "purpose-real-estate-income-fund"
+"PHW" = "purpose-international-enhanced-equity-income-fund"
+"PID" = "purpose-international-dividend-fund"
+"PINV" = "purpose-global-innovators-fund"
+"PMM" = "purpose-multi-strategy-market-neutral-fund"
+"PSA" = "purpose-high-interest-savings-fund"
+"PSU.U" = "purpose-us-cash-fund"
+"PSY" = "purpose-structured-equity-yield-fund"
+"PYF" = "purpose-premium-yield-fund"
+"PYF.B" = "purpose-premium-yield-fund"
+"PYF.U" = "purpose-premium-yield-fund"
+"RBCY" = "purpose-rbc-yield-shares-etf"
+"RDE" = "purpose-core-equity-income-fund"
+"REM" = "purpose-emerging-markets-dividend-fund"
+"RPS" = "purpose-canadian-preferred-share-fund"
+"RTA" = "purpose-tactical-asset-allocation-fund"
+"RTT" = "purpose-tactical-thematic-fund"
+"SBT" = "purpose-silver-bullion-fund"
+"SBT.B" = "purpose-silver-bullion-fund"
+"SHPY" = "purpose-shopify-yield-shares-etf"
+"SOLL" = "purpose-solana-etf"
+"SOLL.B" = "purpose-solana-etf"
+"SOLL.U" = "purpose-solana-etf"
+"SPXY" = "spxy-yield-shares-purpose-etf"
+"SYLD" = "purpose-strategic-yield-fund"
+"TDY" = "purpose-td-yield-shares-etf"
+"TY" = "purpose-telus-yield-shares-etf"
+"XRPP" = "purpose-xrp-etf"
+"XRPP.B" = "purpose-xrp-etf"
+"XRPP.U" = "purpose-xrp-etf"
+"YAMD" = "amd-yield-shares-purpose-etf"
+"YAMZ" = "amazon-yield-shares-purpose-etf"
+"YAVG" = "broadcom-yield-shares-purpose-etf"
+"YCON" = "coinbase-yield-shares-purpose-etf"
+"YCST" = "costco-yield-shares-purpose-etf"
+"YGOG" = "alphabet-yield-shares-purpose-etf"
+"YMAG" = "tech-innovators-yield-shares-purpose-etf"
+"YMET" = "meta-yield-shares-purpose-etf"
+"YNET" = "netflix-yield-shares-purpose-etf"
+"YNVD" = "nvidia-yield-shares-purpose-etf"
+"YPLT" = "palantir-yield-shares-purpose-etf"
+"YTSL" = "tesla-yield-shares-purpose-etf"
+"YUNH" = "unitedhealth-yield-shares-purpose-etf"
+
+[refresh.source_keys.ci]
+"BESG" = "1227"
+"CCBD" = "1026"
+"CGXF" = "910"
+"CMEY" = "876"
+"CUTL" = "979"
+"EQLI" = "1244"
+"EQLI.F" = "1244"
+"EQLI.U" = "1244"
+"FHI" = "933"
+"FLI" = "935"
+"ICCB" = "1224"
+"ICGB" = "1230"
+"NXF" = "942"
+"QQCI" = "1236"
+"QQCI.F" = "1236"
+"QQCI.U" = "1236"
+"TLV" = "1255"
+"TXF" = "953"

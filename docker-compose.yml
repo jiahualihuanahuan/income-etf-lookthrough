@@ -1,27 +1,59 @@
 # income-etf-lookthrough
 #
-#   docker compose up -d --build
+#   docker compose up -d --build          # app + weekly refresh scheduler
+#   docker compose run --rm refresh       # FIRST BUILD of ./data (about 30-40 min), or a manual refresh any time
 #
 # Open http://<server>:8093 (change the published port with HOST_PORT=...).
-# ./data holds the Cboe list, holdings snapshot and price caches (see README "Data").
-# ./config/mappings.toml is mounted read-only so you can edit it without rebuilding;
-# restart the container after editing.
+# ./data holds everything the refresh job builds (Cboe lists, holdings, prices); it is not in git.
+# ./config/mappings.toml is mounted read-only so you can edit it without rebuilding:
+#   - schedule: [refresh] schedule = "sun 03:00", timezone = "America/Toronto"
+#     (or env REFRESH_SCHEDULE / REFRESH_TZ below). The scheduler re-reads it before each wait.
+#   - other rules: restart the app container after editing.
+
+x-common: &common
+  build: .
+  image: income-etf-lookthrough:latest
+  environment:
+    TZ: ${TZ:-America/Toronto}
+    # Optional overrides of [refresh] in config/mappings.toml:
+    REFRESH_SCHEDULE: ${REFRESH_SCHEDULE:-}
+    REFRESH_TZ: ${REFRESH_TZ:-}
+    RELOAD_URL: ${RELOAD_URL:-http://income-etf-lookthrough:8093/api/reload}
+  volumes:
+    - ./data:/data
+    - ./config:/app/config:ro
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
 
 services:
   income-etf-lookthrough:
-    build: .
-    image: income-etf-lookthrough:latest
+    <<: *common
     container_name: income-etf-lookthrough
     restart: unless-stopped
     ports:
       - "${HOST_PORT:-8093}:8093"
-    environment:
-      TZ: ${TZ:-America/Toronto}
-    volumes:
-      - ./data:/data
-      - ./config:/app/config:ro
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+
+  # Sleeps until the weekly slot, runs the refresh pipeline, POSTs /api/reload to the app.
+  # On its first start with an empty ./data it runs the first build immediately.
+  refresh-scheduler:
+    <<: *common
+    container_name: income-etf-lookthrough-refresh-scheduler
+    restart: unless-stopped
+    command: ["python", "-m", "refresh.scheduler"]
+    shm_size: "512m"   # headless Chromium (Cboe step)
+    depends_on:
+      - income-etf-lookthrough
+    healthcheck:
+      disable: true
+
+  # One-off: docker compose run --rm refresh   (first build, or a manual refresh)
+  refresh:
+    <<: *common
+    command: ["python", "-m", "refresh.pipeline"]
+    shm_size: "512m"
+    profiles: ["manual"]
+    healthcheck:
+      disable: true
