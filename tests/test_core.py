@@ -120,6 +120,47 @@ class SharpeTests(unittest.TestCase):
         self.assertAlmostEqual(r["sharpe"], mean / sd * math.sqrt(12))
         self.assertEqual(r["periods"], 24)
 
+    def test_inception_discards_earlier_yahoo_prices(self):
+        # Monthly prices from 2020-01 through 2021-12. Cutting at 2021-01-28 keeps 12 months.
+        dates, px, p = [], [], 100.0
+        for i in range(24):
+            y, m = 2020 + i // 12, i % 12 + 1
+            dates.append(f"{y}-{m:02d}-28")
+            px.append(p)
+            p *= 1.02 if i % 2 == 0 else 1.0
+        rf = [("2000-01-01", 1.2)]
+        params = {"return_frequency": "monthly", "risk_free_conversion": "simple", "min_periods": 6}
+        full = sharpe({"dates": dates, "adjclose": px}, rf, params)
+        cut = sharpe({"dates": dates, "adjclose": px}, rf, params, inception="2021-01-28")
+        self.assertEqual(full["periods"], 23)
+        self.assertEqual(cut["start"], "2021-01-28")
+        self.assertEqual(cut["end"], "2021-12-28")
+        self.assertEqual(cut["periods"], 11)
+        self.assertIn("discarded", cut["note"])
+        self.assertNotAlmostEqual(cut["sharpe"], full["sharpe"])
+        # Years are measured from the first remaining price (the inception date here).
+        from datetime import date
+        expected = (date(2021, 12, 28) - date(2021, 1, 28)).days / 365.25
+        self.assertAlmostEqual(cut["years"], expected, places=2)
+
+    def test_no_cboe_inception_keeps_full_yahoo_window(self):
+        dates, px, p = [], [], 100.0
+        for i in range(24):
+            y, m = 2020 + i // 12, i % 12 + 1
+            dates.append(f"{y}-{m:02d}-28")
+            px.append(p)
+            p *= 1.02 if i % 2 == 0 else 1.0
+        rf = [("2000-01-01", 1.2)]
+        params = {"return_frequency": "monthly", "risk_free_conversion": "simple", "min_periods": 6}
+        full = sharpe({"dates": dates, "adjclose": px}, rf, params)
+        same = sharpe({"dates": dates, "adjclose": px}, rf, params, inception="")
+        also = sharpe({"dates": dates, "adjclose": px}, rf, params, inception=None)
+        self.assertEqual(same["start"], full["start"])
+        self.assertEqual(same["periods"], full["periods"])
+        self.assertEqual(same["sharpe"], full["sharpe"])
+        self.assertEqual(also["sharpe"], full["sharpe"])
+        self.assertFalse(same.get("note"))
+
 
 if __name__ == "__main__":
     unittest.main()

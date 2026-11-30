@@ -167,22 +167,49 @@ function countHint(rows) {
   return funds === listings ? `${funds} funds` : `${funds} funds · ${listings} listings`;
 }
 
+function cadFig(x) {
+  return x == null ? "–" : Math.round(x).toLocaleString() + " CAD";
+}
+function fxRate(x) {
+  if (x == null || isNaN(x)) return "–";
+  const s = x.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
+  return s;
+}
+function fxTipText(fx) {
+  if (!fx || !fx.converted) return "";
+  const one = (m) => m.cad != null
+    ? `${m.ticker}: ${cadFig(m.cad)} ÷ ${m.series || "FXUSDCAD"} ${fxRate(m.rate)} on ${m.rateDate}`
+    : `${m.ticker}: ${money(m.aum)} USD (published)`;
+  if (fx.members && fx.members.length) {
+    return "Sum of classes, CAD converted at the Bank of Canada rate. " + fx.members.map(one).join(" · ");
+  }
+  return `Converted from ${cadFig(fx.cad)} at ${fx.series || "FXUSDCAD"} ${fxRate(fx.rate)} on ${fx.rateDate}`;
+}
+function aumMark(r) {
+  const fx = r.aumFx;
+  if (!fx || !fx.converted) return "";
+  const tip = fxTipText(fx);
+  return ` <span class="badge fx" data-tip="${esc(tip)}" title="${esc(tip)}">FX</span>`;
+}
+function aumValue(r) {
+  return `<td class="num">${money(r.aum)}${aumMark(r)}</td>`;
+}
+
 function renderAum(sec, L) {
   if (L.state && L.state !== "ok" && L.state !== "empty") return renderPending(sec, L);
   const rows = (L.rows || []).filter(familyMatches);
   const un = (L.unranked || []).filter(familyMatches);
-  const aumNote = (r) => (r.groupInfo && String(r.groupInfo.aum).startsWith("sum")) ? "sum of classes" : "";
-  sec.innerHTML = `<h2>${esc(L.title)}</h2><p class="hint">Cboe Canada screener, AUM in USD. ${countHint(rows)}. Share classes of the same fund are grouped; expand a row to see each class. Funds whose USD AUM is not published (overview AUM in another currency is never converted) appear below, unranked, with an em dash in the USD column.</p>
+  sec.innerHTML = `<h2>${esc(L.title)}</h2><p class="hint">AUM in USD. Cboe screener figures are already in USD. A CAD-only AUM (typically an extra fund from the Cboe fund overview) is converted at the Bank of Canada FXUSDCAD rate on the AUM as-of date, or the nearest earlier observation; those rows are marked <span class="badge fx">FX</span> (hover for the original CAD figure, the rate and its date). Share classes of the same fund are grouped; a mixed-currency family is summed after conversion. If a rate cannot be fetched, the fund stays unranked with the reason — a value is never invented. ${countHint(rows)}.</p>
   <div class="scroll"><table><thead><tr><th class="num">#</th><th>Fund</th><th class="num">AUM (USD)</th></tr></thead><tbody>
   ${groupBody(rows,
     (r) => `<tr class="row" data-t="${esc(r.ticker)}"><td class="num muted">${L.rows.indexOf(r) + 1}</td>
-      <td>${fundCell(r)}</td><td class="num" title="${esc(aumNote(r))}">${money(r.aum)}</td></tr>`,
+      <td>${fundCell(r)}</td>${aumValue(r)}</tr>`,
     (c) => `<tr class="row class-row" data-t="${esc(c.ticker)}"><td></td>
-      <td>${fundCell(c, { child: true })}</td><td class="num">${money(c.aum)}</td></tr>`)}
+      <td>${fundCell(c, { child: true })}</td>${aumValue(c)}</tr>`)}
   </tbody></table>
   ${un.length ? `<p class="sub-h">Not ranked (${countHint(un)})</p><table><tbody>${groupBody(un,
-    (r) => `<tr class="row" data-t="${esc(r.ticker)}"><td>${fundCell(r)}</td><td class="num">${money(r.aum)}</td><td class="muted">${esc(r.unrankedReason)}</td></tr>`,
-    (c) => `<tr class="row class-row" data-t="${esc(c.ticker)}"><td>${fundCell(c, { child: true })}</td><td class="num">${money(c.aum)}</td><td class="muted"></td></tr>`)}</tbody></table>` : ""}
+    (r) => `<tr class="row" data-t="${esc(r.ticker)}"><td>${fundCell(r)}</td>${aumValue(r)}<td class="muted">${esc(r.unrankedReason)}</td></tr>`,
+    (c) => `<tr class="row class-row" data-t="${esc(c.ticker)}"><td>${fundCell(c, { child: true })}</td>${aumValue(c)}<td class="muted"></td></tr>`)}</tbody></table>` : ""}
   </div>`;
 }
 
@@ -232,8 +259,9 @@ function renderPerf(sec, L) {
   };
   const shortBadge = (r) => ((r.sharpe || {}).years != null && r.sharpe.years < 3) ? '<span class="badge warn" title="Less than 3 years of history">short</span>' : "";
   sec.innerHTML = `<h2>${esc(L.title)}</h2>
-  <p class="hint">Since inception, ${esc(p.return_frequency)} total returns (${esc(p.price_source)}), minus the 3-month T-bill
-  (${esc(p.risk_free_series)}, ${esc(p.risk_free_source)}). Short histories are not comparable — check the years column.
+  <p class="hint">Since the Cboe inception date, ${esc(p.return_frequency)} total returns (${esc(p.price_source)}), minus the 3-month T-bill
+  (${esc(p.risk_free_series)}, ${esc(p.risk_free_source)}). Yahoo prices before inception are discarded, so years are measured from that date.
+  If no Cboe inception is published, the window starts at the first Yahoo price (never guessed). Short histories are not comparable — check the years column.
   Share classes of the same fund are grouped; a class can have a very different Sharpe (hedged vs unhedged, or a short-history .T class).</p>
   <div class="scroll"><table><thead><tr><th class="num">#</th><th>Fund</th><th class="num">Sharpe</th><th class="num">Inception</th><th class="num">Years</th></tr></thead><tbody>
   ${groupBody(rows,
@@ -447,6 +475,37 @@ async function boot() {
   const m = location.pathname.match(/^\/fund\/(.+)$/);
   if (m) openFund(decodeURIComponent(m[1]), false);
 }
+
+function fxFloat() {
+  let el = document.getElementById("fx-float");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "fx-float";
+    el.className = "fx-float";
+    el.hidden = true;
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function showFxFloat(badge) {
+  const el = fxFloat();
+  el.textContent = badge.getAttribute("data-tip") || "";
+  el.hidden = !el.textContent;
+  if (el.hidden) return;
+  const r = badge.getBoundingClientRect();
+  el.style.left = Math.min(r.left, window.innerWidth - 360) + "px";
+  el.style.top = (r.bottom + 6) + "px";
+}
+function hideFxFloat() { const el = document.getElementById("fx-float"); if (el) el.hidden = true; }
+document.addEventListener("mouseover", (e) => {
+  const b = e.target.closest(".badge.fx[data-tip]");
+  if (b) showFxFloat(b);
+});
+document.addEventListener("mouseout", (e) => {
+  const b = e.target.closest(".badge.fx[data-tip]");
+  if (b && !b.contains(e.relatedTarget) && !(document.getElementById("fx-float") || {}).contains(e.relatedTarget)) hideFxFloat();
+});
+document.addEventListener("scroll", hideFxFloat, true);
 
 document.addEventListener("change", (e) => {
   if (e.target.id === "hidegaps") { hideGaps = e.target.checked; renderLists(); }

@@ -22,6 +22,8 @@ fund_overview_csv = "cboe-overview/fund_overview.csv"
 prices_dir = "prices"
 # Bank of Canada risk-free series cache written by scripts/fetch_riskfree.py.
 riskfree_file = "riskfree.json"
+# Bank of Canada USD/CAD (FXUSDCAD) cache written by scripts/fetch_fx.py.
+fx_file = "fx-usdcad.json"
 
 # -----------------------------------------------------------------------------
 # Cboe list columns. The loader tries each candidate in order and uses the
@@ -43,8 +45,9 @@ inception = ["inception_date", "creationDate_iso", "inception", "Inception Date"
 # How to add a ticker:
 #   1. Confirm the fund is in data/cboe-overview/fund_overview.csv (every
 #      CAD-listed ETF). Name, AUM, inception and currency are taken from that
-#      row. A missing field is shown as an em dash; never fill one in by hand
-#      and never convert a non-USD AUM into USD.
+#      row. A missing field is shown as an em dash; never fill one in by hand.
+#      A CAD-only AUM is converted to USD at the Bank of Canada FXUSDCAD rate
+#      (see [fx] below); the original CAD figure stays on the row for the tooltip.
 #   2. Add the ticker below, one quoted string per line (order is kept). Share
 #      classes (.U, .B, …) are listed individually; grouping still follows
 #      [share_classes] — so BEPR.U nests under BEPR via the .U suffix. Do not
@@ -97,7 +100,9 @@ gap_filter = 0.10
 [rankings.performance]
 title = "Ranked by Sharpe ratio"
 metric = "sharpe"
-# Lookback: "inception" = each fund's full available price history.
+# Lookback: "inception" = from the Cboe screener/overview inception date
+# (Yahoo prices before that date are discarded). If no Cboe inception is
+# published, the first Yahoo price is used instead; that date is never guessed.
 lookback = "inception"
 # Return frequency used for the Sharpe calculation: "daily", "weekly" or
 # "monthly". If blank, the Sharpe list shows a "parameters not chosen" state.
@@ -115,6 +120,25 @@ price_source = "Yahoo Finance adjusted close (distributions reinvested)"
 risk_free_conversion = "compound"   # decided by Jenny 2026-11-30
 # Minimum number of return periods before a Sharpe is shown at all.
 min_periods = 12
+
+# -----------------------------------------------------------------------------
+# Bank of Canada USD/CAD, used to put a CAD-only AUM on the ranked USD list.
+# Decided by Jenny 2026-11-30. The rate is never hardcoded.
+#
+# Series FXUSDCAD is Canadian dollars per one US dollar (BoC convention), so
+#   USD AUM = CAD AUM / rate.
+# The observation used is the one on the fund's AUM as-of date (nav_aum_as_of
+# on the Cboe fund overview), or the nearest earlier one when that date is a
+# weekend or holiday. If the series has not been fetched, there is no as-of
+# date, or no observation on or before that date, the fund stays unranked and
+# the reason is shown — a value is never invented.
+#
+# The weekly refresh runs scripts/fetch_fx.py, which writes [sources].fx_file.
+# valet_base is also used by scripts/fetch_riskfree.py for the T-bill series.
+# -----------------------------------------------------------------------------
+[fx]
+series = "FXUSDCAD"
+valet_base = "https://www.bankofcanada.ca/valet/"
 
 # -----------------------------------------------------------------------------
 # Look-through engine

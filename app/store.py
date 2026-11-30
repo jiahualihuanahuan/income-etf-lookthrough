@@ -3,6 +3,7 @@
   * Cboe list      newest CSV matching [sources].cboe_list_glob (the screener export)
   * holdings       DATA_DIR/holdings.json from scripts/build_snapshot.py
   * prices / rf    caches from scripts/fetch_prices.py and scripts/fetch_riskfree.py
+  * FX             Bank of Canada FXUSDCAD cache from scripts/fetch_fx.py (CAD AUM -> USD)
 
 Nothing here touches the network; the server only reads files.
 """
@@ -19,6 +20,7 @@ from .lookthrough import compose
 from .normalize import split_ticker
 from .share_classes import ShareClassConfigError, enabled as share_classes_enabled, group_rows
 from .sharpe import load_riskfree, sharpe
+from .valet import cad_to_usd, load_observations
 
 
 def _num(v) -> float | None:
@@ -43,7 +45,8 @@ def load_overview_funds() -> dict[str, dict]:
 
     USD AUM is taken only from an aum_usd column, or from aum when the trading (else
     base) currency is USD. CAD AUM is taken from aum_cad, or from aum when the currency
-    is CAD. Never converts one currency into the other.
+    is CAD. This loader never converts; Store._reload converts a CAD-only AUM to USD
+    with the Bank of Canada FXUSDCAD rate when the cache is available.
     """
     p = data_path("fund_overview_csv")
     out: dict[str, dict] = {}
@@ -162,7 +165,7 @@ class Store:
             if not hasattr(self, "summaries"):
                 self.cfg, self.etfs, self.list_meta = load_config(), [], {"file": None, "error": self.load_error}
                 self.funds, self.names, self.listed, self.summaries = {}, {}, set(), {}
-                self.snapshot_meta, self.rf_meta, self.load_seconds = {}, {}, 0
+                self.snapshot_meta, self.rf_meta, self.fx_meta, self.load_seconds = {}, {}, {}, 0
 
     def changed_on_disk(self) -> bool:
         """True when the refresh job has written new data since the last load (checked at most
@@ -185,6 +188,8 @@ class Store:
         names = {**ov_names, **{r["ticker"]: r["name"] for r in etfs}}
         listed = set(names)
         rf = load_riskfree(data_path("riskfree_file"))
+        fx_obs = load_observations(data_path("fx_file"))
+        fx_series = (cfg.get("fx") or {}).get("series") or ""
         perf = cfg["rankings"]["performance"]
         prices_dir = data_path("prices_dir")
 
@@ -218,9 +223,18 @@ class Store:
             if pf and pf.exists():
                 px = json.loads(pf.read_text())
                 s["firstPrice"] = px.get("firstTradeDate") or (px.get("dates") or [""])[0]
-                s["sharpe"] = sharpe(px, rf, perf)
+                s["sharpe"] = sharpe(px, rf, perf, inception=inception or None)
             else:
                 s["sharpe"] = {"error": "no price history cached"}
+            # CAD-only AUM -> USD at the BoC FXUSDCAD rate on the AUM as-of date
+            # (or the nearest earlier observation). Never invent a rate or a date.
+            if s.get("aum") is None and s.get("aum_cad") is not None:
+                conv = cad_to_usd(s["aum_cad"], s.get("aum_as_of") or "", fx_obs, fx_series)
+                if "aum" in conv:
+                    s["aum"] = conv["aum"]
+                    s["aumFx"] = conv["aumFx"]
+                else:
+                    s["aumFxError"] = conv["error"]
             summaries[t] = s
 
         with self.lock:
@@ -228,6 +242,10 @@ class Store:
             self.funds, self.names, self.listed, self.summaries = funds, names, listed, summaries
             self.snapshot_meta = {k: snap.get(k) for k in ("generated", "format", "inputs")}
             self.rf_meta = {"observations": len(rf), "first": rf[0][0] if rf else None, "last": rf[-1][0] if rf else None}
+            self.fx_meta = {
+                "series": fx_series, "observations": len(fx_obs),
+                "first": fx_obs[0][0] if fx_obs else None, "last": fx_obs[-1][0] if fx_obs else None,
+            }
             self.load_seconds = round(time.time() - t0, 1)
 
     # ---- API payloads ------------------------------------------------------------------------
@@ -356,6 +374,7 @@ class Store:
             b[0 if r["hasHoldings"] else 1] += 1
         return {
             "cboeList": self.list_meta, "snapshot": self.snapshot_meta, "riskfree": self.rf_meta,
+            "fx": getattr(self, "fx_meta", {}),
             "funds": len(rows), "withHoldings": sum(r["hasHoldings"] for r in rows),
             "withoutHoldings": sum(not r["hasHoldings"] for r in rows),
             "withPrices": sum("firstPrice" in r for r in rows),
@@ -383,7 +402,8 @@ def _locked(path) -> bool:
 def _stamp() -> tuple:
     """mtimes of the files a refresh replaces (the list, the snapshot, the end-of-run summary)."""
     cfg = load_config()["sources"]
-    paths = [data_path("holdings_snapshot"), data_dir() / "refresh" / "last_run.json"]
+    paths = [data_path("holdings_snapshot"), data_dir() / "refresh" / "last_run.json",
+             data_path("riskfree_file"), data_path("fx_file")]
     paths += sorted(data_dir().glob(cfg["cboe_list_glob"]))
     return tuple((str(p), p.stat().st_mtime) for p in paths if p and p.exists())
 
@@ -404,6 +424,9 @@ def _aum_unranked_reason(r: dict, col: str = "aum") -> str:
         for m in r.get("classes") or [r]:
             if m.get(col) is not None:
                 continue
+            if m.get("aumFxError"):
+                parts.append(f"{m['ticker']}: {m['aumFxError']}")
+                continue
             native = _fmt_native_aum(m)
             if native:
                 parts.append(f"{m['ticker']} {native}")
@@ -411,6 +434,10 @@ def _aum_unranked_reason(r: dict, col: str = "aum") -> str:
                 parts.append(f"{m['ticker']} has no USD AUM in the Cboe fund overview")
         base = "USD AUM not published for every class (cannot sum mixed or missing currencies)"
         return base + (": " + "; ".join(parts) if parts else "")
+    if r.get("aumFxError"):
+        native = _fmt_native_aum(r)
+        extra = f" (published AUM {native})" if native else ""
+        return r["aumFxError"] + extra
     native = _fmt_native_aum(r)
     if native:
         return f"USD AUM not in the Cboe fund overview (published AUM {native})"

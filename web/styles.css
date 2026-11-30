@@ -284,6 +284,25 @@ tr.row:hover { background: var(--row-hover); }
   color: var(--sec);
   background: color-mix(in oklab, var(--sec) 12%, var(--color-canvas));
 }
+.badge.fx {
+  font-size: 0.625rem;
+  letter-spacing: 0.04em;
+  cursor: help;
+  vertical-align: 2px;
+}
+.fx-float {
+  position: fixed;
+  z-index: 40;
+  max-width: 22rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--color-line);
+  background: var(--color-panel);
+  color: var(--color-ink);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  box-shadow: none;
+  pointer-events: none;
+}
 
 /* ----- Drawer ----- */
 .drawer {

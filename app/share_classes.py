@@ -220,6 +220,20 @@ def group_rows(rows: list[dict], cfg: dict) -> list[dict]:
                 vals = [m.get(aum_col) for m in members]
                 g[aum_col] = sum(vals) if vals else None
                 info["aum"] = f"sum of {len(vals)} classes"
+                # The parent row was copied from the main class; replace a single-class
+                # aumFx with a group record so the tooltip describes the sum.
+                converted = [m for m in members if (m.get("aumFx") or {}).get("converted")]
+                if converted:
+                    def _fx_bit(m):
+                        fx = m.get("aumFx") or {}
+                        if fx.get("converted"):
+                            return {"ticker": m["ticker"], "cad": fx.get("cad"), "rate": fx.get("rate"),
+                                    "rateDate": fx.get("rateDate"), "asOf": fx.get("asOf"),
+                                    "series": fx.get("series"), "aum": m.get(aum_col)}
+                        return {"ticker": m["ticker"], "aum": m.get(aum_col)}
+                    g["aumFx"] = {"converted": True, "members": [_fx_bit(m) for m in members]}
+                else:
+                    g.pop("aumFx", None)
         else:
             info["aum"] = f.main
 

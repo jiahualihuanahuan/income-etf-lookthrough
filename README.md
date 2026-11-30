@@ -10,9 +10,9 @@ The main page has three lists, side by side on a wide screen and as tabs on a na
 
 | List | Metric | Source |
 |---|---|---|
-| **AUM** | Cboe screener AUM (USD) | Cboe Canada screener export |
+| **AUM** | AUM in USD. Screener figures are already in USD. A CAD-only AUM (from the Cboe fund overview, typically an extra fund) is converted at the Bank of Canada `FXUSDCAD` rate on the AUM as-of date, or the nearest earlier observation; converted rows are marked **FX**. Mixed-currency share classes are summed after conversion. If the rate cannot be fetched, the fund stays unranked. | Cboe Canada screener export; overview AUM + Bank of Canada Valet `FXUSDCAD` |
 | **Diversification** | Effective number of **stocks** = 1 / HHI of the final look-through stock weights (higher = more diversified), re-normalized over the disclosed stocks. Excluded from the HHI and shown next to it: the **gap** (Other/undisclosed + unresolved sub-funds) and **non-stock** (bonds, preferreds, commodities and other non-equity securities, plus *unclassified* securities whose asset class is unknown; those are never assumed to be stocks). Funds that hold no stocks are listed as "Not ranked" with the reason. | Holdings snapshot; the stock/non-stock rules are in `[asset_class]` |
-| **Sharpe** | Sharpe ratio since each fund's inception, on **daily** total returns with distributions reinvested, less the Canadian 3-month T-bill (time-varying, compound per-day rate). Each row shows inception and years of history; funds under 3 years are badged "short". | Yahoo Finance adjusted close; Bank of Canada Valet `TB.CDN.90D.MID` |
+| **Sharpe** | Sharpe ratio since the **Cboe inception date**, on **daily** total returns with distributions reinvested, less the Canadian 3-month T-bill (time-varying, compound per-day rate). Yahoo prices before inception are discarded, so years are measured from that date. If no Cboe inception is published, the window starts at the first Yahoo price (never guessed). Each row shows inception and years of history; funds under 3 years are badged "short". | Yahoo Finance adjusted close; Cboe inception; Bank of Canada Valet `TB.CDN.90D.MID` |
 
 **Favourites.** Every ETF row, and every fund page, has a ☆ star. Starred ETFs show in a
 **Favourites** section above the three lists, with AUM, effective N (stocks), gap, Sharpe and
@@ -123,8 +123,9 @@ shows the active schedule and the next run; `python -m refresh.scheduler --print
 3. **Snapshot**: the cache is exported to `data/issuers/<adapter>/holdings.csv` and
    `scripts/build_snapshot.py` rebuilds `data/holdings.json` (written to a temp file and swapped in
    only if the build succeeds).
-4. **Bank of Canada** 3-month T-bill (`scripts/fetch_riskfree.py`) and **Yahoo** adjusted-close
-   prices (`scripts/fetch_prices.py`). Both write atomically; a failure keeps the old files.
+4. **Bank of Canada** 3-month T-bill (`scripts/fetch_riskfree.py`), USD/CAD FX
+   (`scripts/fetch_fx.py`, series `FXUSDCAD`) and **Yahoo** adjusted-close
+   prices (`scripts/fetch_prices.py`). Each writes atomically; a failure keeps the old file.
 5. **`POST /api/reload`** to the app (`[refresh] reload_url`, default
    `http://income-etf-lookthrough:8093/api/reload` on the compose network; env `RELOAD_URL`).
    If the app is not running (first build), the data is simply read at its next start.
@@ -183,6 +184,7 @@ log says "add it under [refresh.source_keys…]".
 | `data/issuers/<adapter>/holdings.csv` | the cache in the importer's input format | refresh step 3 |
 | `data/holdings.json` | normalized holdings snapshot the app reads | `scripts/build_snapshot.py` |
 | `data/riskfree.json` | Bank of Canada 3-month T-bill yields, daily from 2001 | `scripts/fetch_riskfree.py` |
+| `data/fx-usdcad.json` | Bank of Canada USD/CAD (`FXUSDCAD`, CAD per 1 USD), daily | `scripts/fetch_fx.py` |
 | `data/prices/<T>.json` | daily adjusted close for each listed ETF | `scripts/fetch_prices.py` |
 | `data/refresh/` | `last_run.json`, `scheduler.json`, `logs/`, `.lock` | refresh job |
 | `data/cache/http/` | issuer response cache (pruned after 30 days) | refresh job |
@@ -269,5 +271,10 @@ covered-call crawlers.
   `[refresh.unsupported]`.
 - The Cboe step needs headless Chromium; if Cboe changes its site, the previous list files stay in
   use and the log says why.
-- Yahoo Finance data is unofficial. The Bank of Canada T-bill series starts on 2001-01-02, so older
-  funds' Sharpe windows start there, and the UI says so.
+- Yahoo Finance data is unofficial. The Sharpe window starts at the Cboe inception date; Yahoo
+  prices before that date are discarded. If no Cboe inception is published, the first Yahoo price
+  is used instead. The Bank of Canada T-bill series starts on 2001-01-02, so a still-older window
+  is cut to that date, and the UI says so.
+- CAD-only AUM is converted at the Bank of Canada `FXUSDCAD` rate (CAD per 1 USD) on the AUM
+  as-of date or the nearest earlier observation. The rate is never hardcoded. If the series has
+  not been fetched or no observation exists on or before that date, the fund stays unranked.

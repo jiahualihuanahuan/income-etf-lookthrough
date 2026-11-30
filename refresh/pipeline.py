@@ -15,8 +15,9 @@ Steps, in order (each step logs and carries on; nothing is ever estimated):
      <TICKER>.json; a failure is logged and leaves that file (the last good data) untouched.
   3. Export the cache as DATA_DIR/issuers/<adapter>/holdings.csv and rebuild holdings.json
      with scripts/build_snapshot.py (written to a temp file, swapped in only on success).
-  4. Bank of Canada 3-month T-bill (scripts/fetch_riskfree.py) and Yahoo adjusted-close
-     prices (scripts/fetch_prices.py). Failures keep the previous files.
+  4. Bank of Canada 3-month T-bill (scripts/fetch_riskfree.py), USD/CAD FX
+     (scripts/fetch_fx.py, FXUSDCAD) and Yahoo adjusted-close prices
+     (scripts/fetch_prices.py). Failures keep the previous files.
   5. POST /api/reload to the running app ([refresh] reload_url or env RELOAD_URL).
 
 Every run writes DATA_DIR/refresh/last_run.json (per-fund and per-issuer results, timings) and
@@ -405,6 +406,7 @@ def run(skip_cboe=False, only=None, adapters=None, do_reload=True, prices=True) 
         summary["funds"] = h["funds"]
         summary["steps"]["snapshot"] = step_snapshot(log, export_issuers(log))
         summary["steps"]["riskfree"] = run_script(log, ["scripts/fetch_riskfree.py"])
+        summary["steps"]["fx"] = run_script(log, ["scripts/fetch_fx.py"])
         if prices:
             summary["steps"]["prices"] = run_script(log, ["scripts/fetch_prices.py"], timeout=7200)
         summary["steps"]["reload"] = reload_app(log) if do_reload else {"status": "skipped"}

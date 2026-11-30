@@ -83,7 +83,9 @@ def _write_prices(d: Path, tickers: list[str]):
     from datetime import date, timedelta
     pdir = d / "prices"
     pdir.mkdir(parents=True, exist_ok=True)
-    d0 = date(2020, 1, 1)
+    # Start on/after Cboe inception dates used in these fixtures so the Sharpe
+    # window is not empty after the inception cutoff.
+    d0 = date(2022, 10, 20)
     dates, px, p = [], [], 100.0
     for i in range(40):
         dates.append((d0 + timedelta(days=i)).isoformat())
